@@ -65,11 +65,10 @@ VSerial addresses these issues by using Microsoft's **User-Mode Driver Framework
 
 ## Installation
 
-Download the installer package from [Releases](https://github.com/sastar/VSerial/releases):
+Download the release packages from [Releases](https://github.com/sastar/VSerial/releases):
 
 - **Installer** (`VSerial-Setup-v2.0.1-x64.exe`): Installs the driver, desktop app, and configures system `PATH`.
-
-> Note: Releases only provide the installer package. If you require a portable standalone zip, build it from source using `pwsh -File .\scripts\build_release.ps1 -BuildPortable`.
+- **Portable** (`VSerial-v2.0.1-Portable-x64.zip`): Extract-and-run standalone package (requires .NET 8.0 Desktop Runtime).
 
 ---
 
@@ -118,6 +117,15 @@ vserial.exe delete all
 
 ## Testing
 
+### .NET Unit Tests
+Run unit tests for `VSerial.Core` (71 tests) and `VSerial.UI` ViewModels (18 tests):
+
+```powershell
+dotnet test tests\VSerial.Core.Tests\VSerial.Core.Tests.csproj
+dotnet test tests\VSerial.UI.Tests\VSerial.UI.Tests.csproj
+```
+
+### Python End-to-End Serial Tests
 A Python test script is available in `tests/test_serial_pair.py`:
 
 ```bash

@@ -65,11 +65,10 @@ VSerial 针对这些问题进行了重新设计：底层改用微软推荐的 **
 
 ## 安装说明
 
-从 [Releases](https://github.com/sastar/VSerial/releases) 页面下载安装包：
+从 [Releases](https://github.com/sastar/VSerial/releases) 页面下载发布产物：
 
 - **安装程序** (`VSerial-Setup-v2.0.1-x64.exe`)：自动预安装驱动、桌面端并配置系统环境变量 `PATH`。
-
-> 提示：官方发布仅提供安装包版本。如需使用免安装绿色便携包，可参考下文自行从源码编译（`pwsh -File .\scripts\build_release.ps1 -BuildPortable`）。
+- **绿色便携版** (`VSerial-v2.0.1-Portable-x64.zip`)：解压即用的免安装独立包（需已安装 .NET 8.0 Desktop Runtime）。
 
 ---
 
@@ -118,6 +117,15 @@ vserial.exe delete all
 
 ## 自动化测试
 
+### .NET 单元测试
+运行 `VSerial.Core`（71 项）与 `VSerial.UI` ViewModel（18 项）单元测试：
+
+```powershell
+dotnet test tests\VSerial.Core.Tests\VSerial.Core.Tests.csproj
+dotnet test tests\VSerial.UI.Tests\VSerial.UI.Tests.csproj
+```
+
+### Python 端到端串口测试
 项目在 `tests/test_serial_pair.py` 中提供了基于 Python 的端到端测试脚本：
 
 ```bash
