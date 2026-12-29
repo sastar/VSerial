@@ -82,6 +82,7 @@
     <system:String x:Key="Val_PortInvalid">端口名称格式必须为 COMx (例如 COM10)。</system:String>
     <system:String x:Key="Val_PortSame">互联对的两端端口名称不能相同。</system:String>
     <system:String x:Key="Val_PairIdInvalid">配对组 ID 必须为 1 到 255 之间的正整数。</system:String>
+    <system:String x:Key="Val_PairIdOccupied">配对组 ID '{0}' 已存在，请更换其他 ID。</system:String>
     <system:String x:Key="Val_PortOccupied">端口名称 '{0}' 已被系统中其他设备占用。</system:String>
 
     <!-- Dialogs & Prompts -->

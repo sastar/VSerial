@@ -415,13 +415,6 @@ EvtDeviceCleanup(
                 "Error: Failed to delete %S key, 0x%x", pdoString.Buffer, status);  
             goto exit;
         }
-        
-        status = WdfRegistryRemoveKey(key);
-        if (!NT_SUCCESS(status)) {
-            Trace(TRACE_LEVEL_ERROR,
-                "Error: Failed to delete %S, 0x%x", SERIAL_DEVICE_MAP, status);  
-            goto exit;
-        }           
     }
         
 exit:
@@ -521,7 +514,10 @@ EvtFileCleanup(
         }
     }
 
-    // 安全取消并完成挂在该队列上的未决读取请求
+    // 安全取消并完成挂在该队列上的未决读取请求，并停止读超时定时器
+    if (deviceContext->ReadTimeoutTimer != NULL) {
+        WdfTimerStop(deviceContext->ReadTimeoutTimer, FALSE);
+    }
     if (deviceContext->ReadQueue != NULL) {
         while (NT_SUCCESS(WdfIoQueueRetrieveNextRequest(deviceContext->ReadQueue, &req))) {
             WdfRequestComplete(req, STATUS_CANCELLED);

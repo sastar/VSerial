@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$Configuration = "Release",
     [string]$Platform = "x64",
@@ -8,6 +8,11 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+# 若跳过安装包且未显式指定 BuildPortable，则默认生成绿色便携版压缩包
+if ($SkipInstaller -and (-not $PSBoundParameters.ContainsKey('BuildPortable'))) {
+    $BuildPortable = $true
+}
 
 $RootDir = (Get-Item "$PSScriptRoot\..").FullName
 $BuildDir = Join-Path $RootDir "build"
@@ -24,7 +29,7 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     }
 }
 if ([string]::IsNullOrWhiteSpace($Version)) {
-    $Version = "2.0.0"
+    $Version = "2.0.1"
 }
 
 # Locate dotnet

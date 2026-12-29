@@ -24,6 +24,7 @@ public class CreatePairViewModel : ViewModelBase
     private bool _isLoading = true;
 
     private ISet<string> _occupiedPorts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    private HashSet<int> _occupiedPairIds = new();
 
     public int PairId
     {
@@ -118,6 +119,9 @@ public class CreatePairViewModel : ViewModelBase
         IsLoading = true;
         try
         {
+            var existingPairs = await _vserialService.GetPairsAsync();
+            _occupiedPairIds = existingPairs.Select(p => p.PairId).ToHashSet();
+
             _occupiedPorts = await _vserialService.GetOccupiedPortsAsync();
             var (nextId, suggestedA, suggestedB) = await _vserialService.SuggestNextPairAsync();
 
@@ -151,6 +155,13 @@ public class CreatePairViewModel : ViewModelBase
         if (PairId <= 0 || PairId > 255)
         {
             ValidationError = LocalizationManager.GetString("Val_PairIdInvalid", "Pair ID must be a positive integer between 1 and 255.");
+            IsValid = false;
+            return;
+        }
+
+        if (_occupiedPairIds.Contains(PairId))
+        {
+            ValidationError = LocalizationManager.Format("Val_PairIdOccupied", PairId);
             IsValid = false;
             return;
         }

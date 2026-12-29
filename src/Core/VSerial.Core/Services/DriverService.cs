@@ -54,11 +54,11 @@ public class DriverService : IDriverService
                 status.OperationalStatus = DriverOperationalStatus.InstalledIdle;
                 status.StatusMessage = $"检测到 {pairs.Count} 对已配置虚拟串口，但设备尚未就绪";
             }
-            else if (!string.IsNullOrEmpty(infPath))
+            else if (IsDriverInstalledInStore(infPath))
             {
                 status.IsInstalled = true;
                 status.OperationalStatus = DriverOperationalStatus.InstalledIdle;
-                status.StatusMessage = "驱动安装包就绪，当前暂无已创建的虚拟串口对";
+                status.StatusMessage = "驱动安装包已注册至 DriverStore，当前暂无已创建的虚拟串口对";
             }
             else
             {
@@ -69,6 +69,69 @@ public class DriverService : IDriverService
 
             return status;
         }, cancellationToken);
+    }
+
+    /// <summary>
+    /// 真实检测驱动包是否已安装到 Windows DriverStore
+    /// </summary>
+    protected virtual bool IsDriverInstalledInStore(string? infPath)
+    {
+        // 1. 优先通过本地 INF 路径向 SetupAPI 查询 DriverStore 位置
+        if (!string.IsNullOrWhiteSpace(infPath) && File.Exists(infPath))
+        {
+            try
+            {
+                var locationBuffer = new StringBuilder(512);
+                bool found = NativeMethods.SetupGetInfDriverStoreLocationW(
+                    Path.GetFullPath(infPath),
+                    IntPtr.Zero,
+                    null,
+                    locationBuffer,
+                    (uint)locationBuffer.Capacity,
+                    out _
+                );
+
+                if (found && locationBuffer.Length > 0)
+                {
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.Debug($"SetupGetInfDriverStoreLocationW 查询异常: {ex.Message}");
+            }
+        }
+
+        // 2. 回退扫描系统 %SystemRoot%\INF 下已发布的 oem*.inf 文件，匹配驱动硬件 ID
+        try
+        {
+            string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            string infDir = Path.Combine(winDir, "INF");
+            if (Directory.Exists(infDir))
+            {
+                foreach (string oemInf in Directory.EnumerateFiles(infDir, "oem*.inf"))
+                {
+                    try
+                    {
+                        string content = File.ReadAllText(oemInf);
+                        if (content.Contains(NativeConstants.VSERIAL_HARDWARE_ID, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return true;
+                        }
+                    }
+                    catch
+                    {
+                        // 忽略单个无权限或正在被占用的 oem*.inf 文件
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Debug($"扫描系统 oem*.inf 异常: {ex.Message}");
+        }
+
+        return false;
     }
 
     /// <inheritdoc />

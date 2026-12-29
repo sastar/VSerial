@@ -188,4 +188,18 @@ public static partial class NativeMethods
         out uint RequiredSize,
         StringBuilder? DestinationInfFileNameComponent
     );
+
+    /// <summary>
+    /// 查询指定 INF 文件是否已导入系统 DriverStore 并获取其在存储区中的路径 (SetupGetInfDriverStoreLocationW)
+    /// </summary>
+    [DllImport(SETUPAPI_LIB, CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetupGetInfDriverStoreLocationW(
+        string FileName,
+        IntPtr AlternatePlatformInfo,
+        string? LocaleName,
+        StringBuilder? ReturnBuffer,
+        uint ReturnBufferSize,
+        out uint RequiredSize
+    );
 }

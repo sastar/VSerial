@@ -54,6 +54,7 @@ typedef struct _DEVICE_CONTEXT
     // I/O 队列与事件同步
     WDFQUEUE                ReadQueue;
     WDFQUEUE                WaitMaskQueue;
+    WDFTIMER                ReadTimeoutTimer;
     ULONG                   WaitMask;
     ULONG                   HistoryEvents;
     ULONG                   ModemStatus;

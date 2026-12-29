@@ -110,6 +110,12 @@ PairChannel_UpdateModemLines(
     );
 
 VOID
+PairChannel_NotifyEvent(
+    _In_ struct _DEVICE_CONTEXT *TargetDevice,
+    _In_ ULONG                  EventBit
+    );
+
+VOID
 PairChannel_NotifyRxChar(
     _In_ struct _DEVICE_CONTEXT *TargetDevice
     );

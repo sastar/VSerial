@@ -58,6 +58,7 @@ EVT_WDF_IO_QUEUE_IO_READ            EvtIoRead;
 EVT_WDF_IO_QUEUE_IO_WRITE           EvtIoWrite;
 EVT_WDF_IO_QUEUE_IO_DEVICE_CONTROL  EvtIoDeviceControl;
 EVT_WDF_IO_QUEUE_IO_CANCELED_ON_QUEUE EvtIoCanceledOnQueue;
+EVT_WDF_TIMER                         EvtReadTimeoutTimer;
 
 NTSTATUS
 QueueCreate(

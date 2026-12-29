@@ -163,7 +163,19 @@ public class MainViewModel : ViewModelBase
 
         RefreshCommand = new AsyncRelayCommand(RefreshAsync, () => !IsBusy);
         CreatePairCommand = new AsyncRelayCommand(CreatePairAsync, () => !IsBusy && IsElevated);
-        DeletePairCommand = new AsyncRelayCommand(DeleteSelectedPairAsync, () => !IsBusy && IsElevated && SelectedPair != null);
+        DeletePairCommand = new AsyncRelayCommand(
+            async param =>
+            {
+                if (param is VirtualPortPair pair)
+                {
+                    await DeletePairAsync(pair);
+                }
+                else
+                {
+                    await DeleteSelectedPairAsync();
+                }
+            },
+            param => !IsBusy && IsElevated && (param is VirtualPortPair || SelectedPair != null));
         DeleteAllPairsCommand = new AsyncRelayCommand(DeleteAllPairsAsync, () => !IsBusy && IsElevated && Pairs.Count > 0);
         InstallDriverCommand = new AsyncRelayCommand(InstallDriverAsync, () => !IsBusy && IsElevated);
         UninstallDriverCommand = new AsyncRelayCommand(UninstallDriverAsync, () => !IsBusy && IsElevated);

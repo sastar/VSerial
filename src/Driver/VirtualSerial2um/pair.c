@@ -330,24 +330,33 @@ PairChannel_UpdateModemLines(
 }
 
 VOID
+PairChannel_NotifyEvent(
+    _In_ PDEVICE_CONTEXT TargetDevice,
+    _In_ ULONG           EventBit
+    )
+{
+    if (TargetDevice == NULL || EventBit == 0) {
+        return;
+    }
+
+    // 若目标设备设置了对应事件掩码监听，则唤醒等待请求或记入历史事件
+    if (TargetDevice->WaitMaskQueue != NULL && (TargetDevice->WaitMask & EventBit)) {
+        WDFREQUEST pendingRequest;
+        NTSTATUS status = WdfIoQueueRetrieveNextRequest(TargetDevice->WaitMaskQueue, &pendingRequest);
+        if (NT_SUCCESS(status)) {
+            ULONG triggeredEvents = TargetDevice->WaitMask & EventBit;
+            RequestCopyFromBuffer(pendingRequest, &triggeredEvents, sizeof(ULONG));
+            WdfRequestComplete(pendingRequest, STATUS_SUCCESS);
+        } else {
+            TargetDevice->HistoryEvents |= (TargetDevice->WaitMask & EventBit);
+        }
+    }
+}
+
+VOID
 PairChannel_NotifyRxChar(
     _In_ PDEVICE_CONTEXT TargetDevice
     )
 {
-    if (TargetDevice == NULL) {
-        return;
-    }
-
-    // 若目标设备设置了 SERIAL_EV_RXCHAR 监听
-    if (TargetDevice->WaitMaskQueue != NULL && (TargetDevice->WaitMask & SERIAL_EV_RXCHAR)) {
-        WDFREQUEST pendingRequest;
-        NTSTATUS status = WdfIoQueueRetrieveNextRequest(TargetDevice->WaitMaskQueue, &pendingRequest);
-        if (NT_SUCCESS(status)) {
-            ULONG triggeredEvents = SERIAL_EV_RXCHAR;
-            RequestCopyFromBuffer(pendingRequest, &triggeredEvents, sizeof(ULONG));
-            WdfRequestComplete(pendingRequest, STATUS_SUCCESS);
-        } else {
-            TargetDevice->HistoryEvents |= SERIAL_EV_RXCHAR;
-        }
-    }
+    PairChannel_NotifyEvent(TargetDevice, SERIAL_EV_RXCHAR);
 }

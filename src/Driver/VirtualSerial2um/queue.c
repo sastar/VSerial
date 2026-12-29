@@ -30,6 +30,24 @@ EvtIoCanceledOnQueue(
     WdfRequestComplete(Request, STATUS_CANCELLED);
 }
 
+VOID
+EvtReadTimeoutTimer(
+    _In_  WDFTIMER   Timer
+    )
+{
+    WDFDEVICE       device = (WDFDEVICE)WdfTimerGetParentObject(Timer);
+    PDEVICE_CONTEXT deviceContext = GetDeviceContext(device);
+    WDFREQUEST      pendingRead;
+
+    // 读超时触发时取出挂起的读请求，并以 STATUS_TIMEOUT 完成
+    if (deviceContext->ReadQueue != NULL) {
+        NTSTATUS status = WdfIoQueueRetrieveNextRequest(deviceContext->ReadQueue, &pendingRead);
+        if (NT_SUCCESS(status)) {
+            WdfRequestCompleteWithInformation(pendingRead, STATUS_TIMEOUT, 0);
+        }
+    }
+}
+
 NTSTATUS
 QueueCreate(
     _In_  PDEVICE_CONTEXT   DeviceContext
@@ -39,6 +57,8 @@ QueueCreate(
     WDFDEVICE               device = DeviceContext->Device;
     WDF_IO_QUEUE_CONFIG     queueConfig;
     WDF_OBJECT_ATTRIBUTES   queueAttributes;
+    WDF_TIMER_CONFIG        timerConfig;
+    WDF_OBJECT_ATTRIBUTES   timerAttributes;
     WDFQUEUE                queue;
     PQUEUE_CONTEXT          queueContext;
 
@@ -118,6 +138,23 @@ QueueCreate(
 
     queueContext->WaitMaskQueue = queue;
     DeviceContext->WaitMaskQueue = queue;
+
+    //
+    // 创建读请求超时定时器
+    //
+    WDF_TIMER_CONFIG_INIT(&timerConfig, EvtReadTimeoutTimer);
+    WDF_OBJECT_ATTRIBUTES_INIT(&timerAttributes);
+    timerAttributes.ParentObject = device;
+
+    status = WdfTimerCreate(
+                            &timerConfig,
+                            &timerAttributes,
+                            &DeviceContext->ReadTimeoutTimer);
+    if (!NT_SUCCESS(status)) {
+        Trace(TRACE_LEVEL_ERROR,
+            "Error: WdfTimerCreate read timeout timer failed 0x%x", status);
+        return status;
+    }
 
     return status;
 }
@@ -256,6 +293,11 @@ EvtIoWrite(
 
                 RingBufferRead(peerRxBuffer, (BYTE*)pPeerBuf, reqBufSize, &bytesCopied);
                 WdfRequestCompleteWithInformation(peerReadRequest, STATUS_SUCCESS, bytesCopied);
+
+                // 已唤醒对端读请求，立即停止其超时定时器
+                if (peerDevice->ReadTimeoutTimer != NULL) {
+                    WdfTimerStop(peerDevice->ReadTimeoutTimer, FALSE);
+                }
             } else {
                 WdfRequestComplete(peerReadRequest, status);
             }
@@ -287,6 +329,9 @@ EvtIoRead(
     PRING_BUFFER            rxBuffer;
     size_t                  availableData = 0;
     size_t                  bytesCopied = 0;
+    SERIAL_TIMEOUTS         timeouts = {0};
+    BOOLEAN                 immediateReturn = FALSE;
+    ULONGLONG               totalTimeoutMs = 0;
 
     if (Length == 0) {
         WdfRequestCompleteWithInformation(Request, STATUS_SUCCESS, 0);
@@ -303,13 +348,41 @@ EvtIoRead(
 
     readBuffer = WdfMemoryGetBuffer(memory, NULL);
 
-    // 若未绑定通道，先将读请求挂入手动队列等待
+    // 读取当前超时配置并计算总超时毫秒数
+    GetTimeouts(deviceContext, &timeouts);
+    immediateReturn = (timeouts.ReadIntervalTimeout == MAXULONG &&
+                       timeouts.ReadTotalTimeoutMultiplier == 0 &&
+                       timeouts.ReadTotalTimeoutConstant == 0);
+
+    if (timeouts.ReadIntervalTimeout == MAXULONG &&
+        timeouts.ReadTotalTimeoutMultiplier == MAXULONG) {
+        totalTimeoutMs = timeouts.ReadTotalTimeoutConstant;
+    } else {
+        totalTimeoutMs = (ULONGLONG)timeouts.ReadTotalTimeoutMultiplier * Length +
+                         timeouts.ReadTotalTimeoutConstant;
+    }
+
+    if (totalTimeoutMs > 0x7FFFFFFFULL) {
+        totalTimeoutMs = 0x7FFFFFFFULL;
+    }
+
+    // 若未绑定通道，按超时策略立即返回或挂入手动队列等待
     if (channel == NULL) {
+        if (immediateReturn) {
+            WdfRequestCompleteWithInformation(Request, STATUS_SUCCESS, 0);
+            return;
+        }
+
         status = WdfRequestForwardToIoQueue(Request, queueContext->ReadQueue);
         if (!NT_SUCCESS(status)) {
             Trace(TRACE_LEVEL_ERROR,
                 "Error: WdfRequestForwardToIoQueue failed 0x%x", status);
             WdfRequestComplete(Request, status);
+            return;
+        }
+
+        if (totalTimeoutMs > 0 && deviceContext->ReadTimeoutTimer != NULL) {
+            WdfTimerStart(deviceContext->ReadTimeoutTimer, WDF_REL_TIMEOUT_IN_MS(totalTimeoutMs));
         }
         return;
     }
@@ -330,14 +403,27 @@ EvtIoRead(
         return;
     }
 
+    // 无数据时遵循 Win32 串口“立即返回”语义
+    if (immediateReturn) {
+        PairChannel_Unlock(channel);
+        WdfRequestCompleteWithInformation(Request, STATUS_SUCCESS, 0);
+        return;
+    }
+
+    // 在持锁状态下将读请求转发到 Manual ReadQueue，消除与 EvtIoWrite 的唤醒丢失竞态
+    status = WdfRequestForwardToIoQueue(Request, queueContext->ReadQueue);
     PairChannel_Unlock(channel);
 
-    // 缓冲区暂无数据，将读请求挂入 Manual ReadQueue 挂起，等待对端写入唤醒
-    status = WdfRequestForwardToIoQueue(Request, queueContext->ReadQueue);
     if (!NT_SUCCESS(status)) {
         Trace(TRACE_LEVEL_ERROR,
             "Error: WdfRequestForwardToIoQueue failed 0x%x", status);
         WdfRequestComplete(Request, status);
+        return;
+    }
+
+    // 若配置了总超时时间，则启动读超时定时器
+    if (totalTimeoutMs > 0 && deviceContext->ReadTimeoutTimer != NULL) {
+        WdfTimerStart(deviceContext->ReadTimeoutTimer, WDF_REL_TIMEOUT_IN_MS(totalTimeoutMs));
     }
 }
 
@@ -481,6 +567,7 @@ EvtIoDeviceControl(
     case IOCTL_SERIAL_GET_TIMEOUTS:
     {
         SERIAL_TIMEOUTS timeoutValues = {0};
+        GetTimeouts(deviceContext, &timeoutValues);
         status = RequestCopyFromBuffer(Request, (void*)&timeoutValues, sizeof(timeoutValues));
         break;
     }
@@ -579,12 +666,20 @@ EvtIoDeviceControl(
                 PairChannel_Unlock(deviceContext->PairChannel);
             }
 
-            // 取消挂起的读请求
+            // 取消挂起的读请求并停止超时定时器
             if (purgeMask & SERIAL_PURGE_RXABORT) {
                 WDFREQUEST abortReq;
+                if (deviceContext->ReadTimeoutTimer != NULL) {
+                    WdfTimerStop(deviceContext->ReadTimeoutTimer, FALSE);
+                }
                 while (NT_SUCCESS(WdfIoQueueRetrieveNextRequest(queueContext->ReadQueue, &abortReq))) {
                     WdfRequestComplete(abortReq, STATUS_CANCELLED);
                 }
+            }
+
+            // 兼容处理 SERIAL_PURGE_TXABORT（当前无独立写挂起队列，直接返回成功）
+            if (purgeMask & SERIAL_PURGE_TXABORT) {
+                status = STATUS_SUCCESS;
             }
         }
         break;
@@ -715,6 +810,84 @@ EvtIoDeviceControl(
             dtrRts |= SERIAL_RTS_STATE;
         }
         status = RequestCopyFromBuffer(Request, &dtrRts, sizeof(ULONG));
+        break;
+    }
+
+    case IOCTL_SERIAL_SET_BREAK_ON:
+    {
+        ULONG *lineControlRegister = GetLineControlRegisterPtr(deviceContext);
+        PSERIAL_PAIR_CHANNEL channel = deviceContext->PairChannel;
+
+        InterlockedOr((LONG *)lineControlRegister, SERIAL_LCR_BREAK);
+
+        if (channel != NULL) {
+            PDEVICE_CONTEXT peerDevice;
+            PairChannel_Lock(channel);
+            peerDevice = (deviceContext->PairRole == PAIR_ROLE_A) ? channel->DeviceB : channel->DeviceA;
+            if (peerDevice != NULL) {
+                PairChannel_NotifyEvent(peerDevice, SERIAL_EV_BREAK);
+            }
+            PairChannel_Unlock(channel);
+        }
+
+        status = STATUS_SUCCESS;
+        break;
+    }
+
+    case IOCTL_SERIAL_SET_BREAK_OFF:
+    {
+        ULONG *lineControlRegister = GetLineControlRegisterPtr(deviceContext);
+        InterlockedAnd((LONG *)lineControlRegister, ~SERIAL_LCR_BREAK);
+        status = STATUS_SUCCESS;
+        break;
+    }
+
+    case IOCTL_SERIAL_IMMEDIATE_CHAR:
+    {
+        UCHAR immediateChar = 0;
+        PSERIAL_PAIR_CHANNEL channel = deviceContext->PairChannel;
+
+        status = RequestCopyToBuffer(Request, &immediateChar, sizeof(immediateChar));
+        if (NT_SUCCESS(status) && channel != NULL) {
+            PRING_BUFFER txBuffer;
+            PDEVICE_CONTEXT peerDevice;
+
+            PairChannel_Lock(channel);
+            txBuffer = PairChannel_GetTxBuffer(deviceContext);
+            if (txBuffer != NULL) {
+                RingBufferWrite(txBuffer, &immediateChar, sizeof(immediateChar));
+            }
+
+            peerDevice = (deviceContext->PairRole == PAIR_ROLE_A) ? channel->DeviceB : channel->DeviceA;
+            if (peerDevice != NULL && txBuffer != NULL) {
+                WDFREQUEST peerReadRequest;
+                size_t availableData = 0;
+
+                RingBufferGetAvailableData(txBuffer, &availableData);
+                if (availableData > 0 &&
+                    NT_SUCCESS(WdfIoQueueRetrieveNextRequest(peerDevice->ReadQueue, &peerReadRequest))) {
+                    WDFMEMORY peerOutMemory;
+                    NTSTATUS memStatus = WdfRequestRetrieveOutputMemory(peerReadRequest, &peerOutMemory);
+                    if (NT_SUCCESS(memStatus)) {
+                        size_t reqBufSize = 0;
+                        PVOID pPeerBuf = WdfMemoryGetBuffer(peerOutMemory, &reqBufSize);
+                        size_t bytesCopied = 0;
+
+                        RingBufferRead(txBuffer, (BYTE*)pPeerBuf, reqBufSize, &bytesCopied);
+                        WdfRequestCompleteWithInformation(peerReadRequest, STATUS_SUCCESS, bytesCopied);
+
+                        if (peerDevice->ReadTimeoutTimer != NULL) {
+                            WdfTimerStop(peerDevice->ReadTimeoutTimer, FALSE);
+                        }
+                    } else {
+                        WdfRequestComplete(peerReadRequest, memStatus);
+                    }
+                }
+
+                PairChannel_NotifyEvent(peerDevice, SERIAL_EV_RXCHAR);
+            }
+            PairChannel_Unlock(channel);
+        }
         break;
     }
 

@@ -82,6 +82,7 @@
     <system:String x:Key="Val_PortInvalid">Port name must be in COMx format (e.g., COM10).</system:String>
     <system:String x:Key="Val_PortSame">Port A and Port B must have different port names.</system:String>
     <system:String x:Key="Val_PairIdInvalid">Pair ID must be a positive integer between 1 and 255.</system:String>
+    <system:String x:Key="Val_PairIdOccupied">Pair ID '{0}' already exists. Please choose another ID.</system:String>
     <system:String x:Key="Val_PortOccupied">Port name '{0}' is already in use by another hardware port or device.</system:String>
 
     <!-- Dialogs & Prompts -->
