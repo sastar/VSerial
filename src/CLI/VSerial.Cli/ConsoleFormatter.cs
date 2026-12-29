@@ -9,7 +9,7 @@ namespace VSerial.Cli;
 /// </summary>
 public static class ConsoleFormatter
 {
-    private const string Version = "2.0.1";
+    private const string Version = "2.1.0";
 
     public static void PrintBanner()
     {

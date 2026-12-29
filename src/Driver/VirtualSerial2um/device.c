@@ -50,6 +50,7 @@ DeviceCreate(
 {
     NTSTATUS                status;
     WDF_OBJECT_ATTRIBUTES   deviceAttributes;
+    WDF_OBJECT_ATTRIBUTES   requestAttributes;
     WDFDEVICE               device;
     PDEVICE_CONTEXT         deviceContext;
     WDF_FILEOBJECT_CONFIG   fileConfig;
@@ -62,10 +63,16 @@ DeviceCreate(
     deviceAttributes.SynchronizationScope = WdfSynchronizationScopeDevice;
     deviceAttributes.EvtCleanupCallback   = EvtDeviceCleanup;
 
-    // 配置文件对象生命周期回调，确保 CloseHandle 时自动撤回未决请求
+    // 为所有 I/O 请求挂载默认上下文，用于跟踪分片写入进度
+    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(
+                            &requestAttributes,
+                            REQUEST_CONTEXT);
+    WdfDeviceInitSetRequestAttributes(DeviceInit, &requestAttributes);
+
+    // 配置文件对象生命周期回调：通过 EvtDeviceFileCreate 实现串口独占访问，关闭时自动撤回未决请求
     WDF_FILEOBJECT_CONFIG_INIT(
                             &fileConfig,
-                            WDF_NO_EVENT_CALLBACK,
+                            EvtDeviceFileCreate,
                             EvtFileClose,
                             EvtFileCleanup);
 
@@ -86,11 +93,16 @@ DeviceCreate(
     deviceContext = GetDeviceContext(device);
     deviceContext->Device = device;
 
-    // 初始化流控与特殊字符默认值
+    // 初始化默认串口参数、流控与特殊字符默认值（避免 XonLim 65536 截断为 16 位 WORD 的 0）
+    deviceContext->BaudRate                  = 115200;
+    deviceContext->LineControlRegister       = SERIAL_8_DATA | SERIAL_1_STOP | SERIAL_NONE_PARITY;
+    deviceContext->ValidDataMask             = 0xFF;
+    deviceContext->ModemControlRegister      = SERIAL_MCR_DTR | SERIAL_MCR_RTS;
+
     deviceContext->HandFlow.ControlHandShake = SERIAL_DTR_CONTROL;
     deviceContext->HandFlow.FlowReplace      = SERIAL_RTS_CONTROL;
-    deviceContext->HandFlow.XonLimit         = PAIR_BUFFER_SIZE / 2;
-    deviceContext->HandFlow.XoffLimit        = PAIR_BUFFER_SIZE / 4;
+    deviceContext->HandFlow.XonLimit         = 16384;
+    deviceContext->HandFlow.XoffLimit        = 16384;
 
     deviceContext->SpecialChars.XonChar      = 0x11;
     deviceContext->SpecialChars.XoffChar     = 0x13;
@@ -497,6 +509,29 @@ GetTimeouts(
 }
 
 VOID
+EvtDeviceFileCreate(
+    _In_  WDFDEVICE         Device,
+    _In_  WDFREQUEST        Request,
+    _In_  WDFFILEOBJECT     FileObject
+    )
+{
+    PDEVICE_CONTEXT deviceContext = GetDeviceContext(Device);
+
+    // 原子独占控制：同一 COM 端口已被打开时，拒绝后续重复打开并返回 STATUS_ACCESS_DENIED
+    if (InterlockedCompareExchange(&deviceContext->IsOpen, 1, 0) != 0) {
+        Trace(TRACE_LEVEL_INFO, "EvtDeviceFileCreate: Port %ws already open, denying access",
+              deviceContext->PortName);
+        WdfRequestComplete(Request, STATUS_ACCESS_DENIED);
+        return;
+    }
+
+    deviceContext->ActiveFileObject = FileObject;
+    Trace(TRACE_LEVEL_INFO, "EvtDeviceFileCreate: Port %ws opened exclusively by FileObject 0x%p",
+          deviceContext->PortName, FileObject);
+    WdfRequestComplete(Request, STATUS_SUCCESS);
+}
+
+VOID
 EvtFileCleanup(
     _In_  WDFFILEOBJECT     FileObject
     )
@@ -504,6 +539,11 @@ EvtFileCleanup(
     WDFDEVICE       device = WdfFileObjectGetDevice(FileObject);
     PDEVICE_CONTEXT deviceContext = GetDeviceContext(device);
     WDFREQUEST      req;
+
+    // 被独占拒绝的文件对象清理时不得影响当前活跃会话的队列和状态
+    if (deviceContext->ActiveFileObject != FileObject) {
+        return;
+    }
 
     Trace(TRACE_LEVEL_INFO, "EvtFileCleanup: FileObject 0x%p closing, cleaning up queues", FileObject);
 
@@ -523,6 +563,24 @@ EvtFileCleanup(
             WdfRequestComplete(req, STATUS_CANCELLED);
         }
     }
+
+    // 安全取消并完成挂在该队列上的未决写请求，并停止写超时定时器
+    if (deviceContext->WriteTimeoutTimer != NULL) {
+        WdfTimerStop(deviceContext->WriteTimeoutTimer, FALSE);
+    }
+    if (deviceContext->WriteQueue != NULL) {
+        while (NT_SUCCESS(WdfIoQueueRetrieveNextRequest(deviceContext->WriteQueue, &req))) {
+            WdfRequestComplete(req, STATUS_CANCELLED);
+        }
+    }
+
+    // 重置流控暂停、Break 与错误状态，避免下次打开端口时残留旧状态
+    InterlockedAnd((LONG *)&deviceContext->LineControlRegister, ~SERIAL_LCR_BREAK);
+    deviceContext->CommErrors = 0;
+    deviceContext->TxHeldByXoff = FALSE;
+    deviceContext->AutoRtsDeasserted = FALSE;
+    deviceContext->AutoDtrDeasserted = FALSE;
+    deviceContext->AutoXoffSent = FALSE;
 }
 
 VOID
@@ -530,7 +588,15 @@ EvtFileClose(
     _In_  WDFFILEOBJECT     FileObject
     )
 {
-    UNREFERENCED_PARAMETER(FileObject);
-    Trace(TRACE_LEVEL_INFO, "EvtFileClose: FileObject 0x%p closed", FileObject);
+    WDFDEVICE       device = WdfFileObjectGetDevice(FileObject);
+    PDEVICE_CONTEXT deviceContext = GetDeviceContext(device);
+
+    // 仅当前持有独占权的文件对象关闭时，释放独占占用标志
+    if (deviceContext->ActiveFileObject == FileObject) {
+        deviceContext->ActiveFileObject = NULL;
+        InterlockedExchange(&deviceContext->IsOpen, 0);
+        Trace(TRACE_LEVEL_INFO, "EvtFileClose: Port %ws released by FileObject 0x%p",
+              deviceContext->PortName, FileObject);
+    }
 }
 

@@ -10,7 +10,7 @@ Virtual COM port pair system for Windows 10 and 11, built on UMDF 2.0.
 [![Driver](https://img.shields.io/badge/driver-UMDF%202.0-blue.svg)](https://learn.microsoft.com/en-us/windows-hardware/drivers/wdf/overview-of-the-umdf)
 [![Framework](https://img.shields.io/badge/.NET-8.0-512BD4.svg?logo=dotnet)](https://dotnet.microsoft.com/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v2.0.1-orange.svg)](https://github.com/sastar/VSerial/releases)
+[![Release](https://img.shields.io/badge/release-v2.1.0-orange.svg)](https://github.com/sastar/VSerial/releases)
 
 [English](README.md) | [简体中文](README_zh.md)
 
@@ -44,9 +44,10 @@ VSerial addresses these issues by using Microsoft's **User-Mode Driver Framework
 
 ## Features
 
-- **In-Memory Null-Modem Emulation**: Direct memory transfer between paired ports with standard serial event support (`WaitCommEvent`), read timeouts, `BREAK` signal notification, and immediate character transmission.
-- **Hardware Flow Control**: Interlocked signal lines (RTS <-> CTS, DTR <-> DSR/DCD).
-- **128 KB Ring Buffer**: Bi-directional buffer to prevent overruns under high baud rates.
+- **In-Memory Null-Modem Emulation**: Direct memory transfer between paired ports with standard serial event support (`WaitCommEvent`), read/write timeouts, full `BREAK` signal handling (transmit pause/resume, `EV_BREAK`, and clear-on-read `CE_BREAK`), and immediate character transmission.
+- **Exclusive Port Access**: Atomic `EvtDeviceFileCreate` exclusivity prevents multiple processes from opening the same COM port simultaneously (`ERROR_ACCESS_DENIED`).
+- **Hardware & Software Flow Control**: Interlocked signal lines (RTS <-> CTS, DTR <-> DSR/DCD), blocking handshake gating (`CTS`/`DSR`/`DCD` and automatic watermark-driven `RTS`/`DTR` control), and `XON`/`XOFF` software flow control.
+- **128 KB Ring Buffer with Write Backpressure**: Bi-directional ring buffer with a FIFO pending write queue and write timeout support to prevent silent data loss under burst transfers.
 - **Crash-Resistant**: Runs under UMDF 2.0 in user space; cannot crash the Windows kernel.
 - **Dynamic Device Management**: Add, query, and remove ports at runtime via Windows SetupAPI and CfgMgr32, with real Windows DriverStore installation status detection.
 - **Management Options**: WPF desktop interface (with English/Chinese hot-switch localization, row-level delete, and real-time Pair ID / port conflict validation) and scriptable console CLI.
@@ -67,8 +68,8 @@ VSerial addresses these issues by using Microsoft's **User-Mode Driver Framework
 
 Download the release packages from [Releases](https://github.com/sastar/VSerial/releases):
 
-- **Installer** (`VSerial-Setup-v2.0.1-x64.exe`): Installs the driver, desktop app, and configures system `PATH`.
-- **Portable** (`VSerial-v2.0.1-Portable-x64.zip`): Extract-and-run standalone package (requires .NET 8.0 Desktop Runtime).
+- **Installer** (`VSerial-Setup-v2.1.0-x64.exe`): Installs the driver, desktop app, and configures system `PATH`.
+- **Portable** (`VSerial-v2.1.0-Portable-x64.zip`): Extract-and-run standalone package (requires .NET 8.0 Desktop Runtime).
 
 ---
 
@@ -135,8 +136,15 @@ python tests/test_serial_pair.py --portA COM10 --portB COM11
 
 The script verifies:
 - Bidirectional full-duplex text transmission
-- 64 KB binary throughput and MD5 integrity
+- 32 KB burst buffer transfer and 1 MB / 2 MB full-duplex streaming with MD5 integrity
 - RTS/CTS and DTR/DSR flow control state transitions
+- Hardware (RTS/CTS) and software (XON/XOFF) flow control blocking and recovery
+- 256 KB write backpressure (zero loss), dual-port `rtscts` auto-readiness, and `BREAK` pause / `CE_BREAK` reporting
+
+GUI/Qt compatibility and exclusive access can be verified with:
+```bash
+python tests/test_gui_compatibility.py COM10
+```
 
 ---
 

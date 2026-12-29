@@ -29,7 +29,7 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     }
 }
 if ([string]::IsNullOrWhiteSpace($Version)) {
-    $Version = "2.0.1"
+    $Version = "2.1.0"
 }
 
 # Locate dotnet

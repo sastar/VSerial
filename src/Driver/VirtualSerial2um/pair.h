@@ -52,6 +52,9 @@ typedef struct _SERIAL_PAIR_CHANNEL {
     ULONG                       ModemControlA;
     ULONG                       ModemControlB;
 
+    // 防止锁内唤醒写队列时产生互递归
+    BOOLEAN                     ResumingWrites;
+
     struct _SERIAL_PAIR_CHANNEL *Next;              // 全局管理器链表下一节点
 } SERIAL_PAIR_CHANNEL, *PSERIAL_PAIR_CHANNEL;
 
@@ -101,6 +104,11 @@ PairChannel_GetTxBuffer(
 PRING_BUFFER
 PairChannel_GetRxBuffer(
     _In_ struct _DEVICE_CONTEXT *DeviceContext
+    );
+
+VOID
+PairChannel_UpdateModemLinesLocked(
+    _In_ struct _DEVICE_CONTEXT *SourceDevice
     );
 
 VOID

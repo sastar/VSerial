@@ -10,7 +10,7 @@
 [![Driver](https://img.shields.io/badge/driver-UMDF%202.0-blue.svg)](https://learn.microsoft.com/zh-cn/windows-hardware/drivers/wdf/overview-of-the-umdf)
 [![Framework](https://img.shields.io/badge/.NET-8.0-512BD4.svg?logo=dotnet)](https://dotnet.microsoft.com/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v2.0.1-orange.svg)](https://github.com/sastar/VSerial/releases)
+[![Release](https://img.shields.io/badge/release-v2.1.0-orange.svg)](https://github.com/sastar/VSerial/releases)
 
 [English](README.md) | [简体中文](README_zh.md)
 
@@ -44,9 +44,10 @@ VSerial 针对这些问题进行了重新设计：底层改用微软推荐的 **
 
 ## 特性
 
-- **纯内存零调制解调器仿真**：成对端口间通过内存环形缓冲直接传输，支持标准异步串口事件（`WaitCommEvent`）、读超时、`BREAK` 信号通知与立即字符发送。
-- **硬件流控联锁**：完整映射控制信号线（RTS $\leftrightarrow$ CTS，DTR $\leftrightarrow$ DSR/DCD）。
-- **128 KB 环形缓冲**：双向各 128 KB 内存缓冲，避免高速通信溢出。
+- **纯内存零调制解调器仿真**：成对端口间通过内存环形缓冲直接传输，支持标准异步串口事件（`WaitCommEvent`）、读写超时、完整 `BREAK` 信号（发送暂停/恢复、`EV_BREAK` 与读后清零的 `CE_BREAK`）与立即字符发送。
+- **串口独占访问保护**：通过 `EvtDeviceFileCreate` 原子控制防止多个进程同时打开同一个 COM 端口（返回 `ERROR_ACCESS_DENIED`）。
+- **硬件与软件流控**：完整映射控制信号线（RTS $\leftrightarrow$ CTS，DTR $\leftrightarrow$ DSR/DCD），支持 `CTS`/`DSR`/`DCD` 硬件流控阻塞、基于水位的 `RTS`/`DTR` 自动流控以及 `XON`/`XOFF` 软件流控。
+- **128 KB 环形缓冲与写背压队列**：双向各 128 KB 内存缓冲，配合 FIFO 挂起写队列与写超时机制，突发大吞吐下避免静默丢包。
 - **用户态驱动隔离**：基于 UMDF 2.0 运行于用户态，杜绝内核蓝屏风险。
 - **动态设备管理**：通过 SetupAPI 和 CfgMgr32 在运行时增删端口，支持真实 Windows DriverStore 安装状态检测，无需重启系统。
 - **双端管理支持**：提供现代化 WPF 桌面端（支持中英双语热切换、行内快捷删除与 Pair ID / 端口冲突实时校验）与独立命令行工具。
@@ -67,8 +68,8 @@ VSerial 针对这些问题进行了重新设计：底层改用微软推荐的 **
 
 从 [Releases](https://github.com/sastar/VSerial/releases) 页面下载发布产物：
 
-- **安装程序** (`VSerial-Setup-v2.0.1-x64.exe`)：自动预安装驱动、桌面端并配置系统环境变量 `PATH`。
-- **绿色便携版** (`VSerial-v2.0.1-Portable-x64.zip`)：解压即用的免安装独立包（需已安装 .NET 8.0 Desktop Runtime）。
+- **安装程序** (`VSerial-Setup-v2.1.0-x64.exe`)：自动预安装驱动、桌面端并配置系统环境变量 `PATH`。
+- **绿色便携版** (`VSerial-v2.1.0-Portable-x64.zip`)：解压即用的免安装独立包（需已安装 .NET 8.0 Desktop Runtime）。
 
 ---
 
@@ -135,8 +136,15 @@ python tests/test_serial_pair.py --portA COM10 --portB COM11
 
 测试包含以下内容：
 - 双向全双工文本数据回环收发
-- 64 KB 随机二进制高吞吐传输及 MD5 完整性校验
-- RTS/CTS 与 DTR/DSR 流控状态切换验证
+- 32 KB 突发缓冲暂存及 1 MB 单向 / 2 MB 双向全双工流式传输 MD5 校验
+- RTS/CTS 与 DTR/DSR 控制线状态切换验证
+- 硬件（RTS/CTS）与软件（XON/XOFF）流控阻塞与恢复验证
+- 256 KB 超缓冲写背压零丢包、双端 `rtscts` 自动就绪及 `BREAK` 暂停 / `CE_BREAK` 上报验证
+
+GUI/Qt 兼容性与串口独占保护可通过以下命令验证：
+```bash
+python tests/test_gui_compatibility.py COM10
+```
 
 ---
 

@@ -219,6 +219,179 @@ def test_modem_signals(serA, serB):
     print("  [√] 控制线状态联锁测试完成！")
 
 
+def test_flow_control_and_backpressure(serA, serB):
+    import threading
+
+    print("\n[测试 5] 硬件/软件流控阻塞与超 128KB 写背压测试...")
+
+    orig_rtscts_a = serA.rtscts
+    orig_xonxoff_a = serA.xonxoff
+    orig_write_timeout_a = serA.write_timeout
+
+    try:
+        serA.reset_input_buffer()
+        serB.reset_input_buffer()
+
+        # 5.1 RTS/CTS 硬件流控阻塞与恢复
+        serA.xonxoff = False
+        serA.rtscts = True
+        serA.write_timeout = 0.25
+        serB.rts = False
+        time.sleep(0.05)
+
+        blocked = False
+        try:
+            serA.write(b"CTS_HOLD_TEST")
+        except serial.SerialTimeoutException:
+            blocked = True
+        assert blocked, "RTS/CTS 流控未生效：对端拉低 RTS 后写入未发生阻塞超时！"
+
+        # 拉高对端 RTS 后应恢复发送并完整收到数据
+        serA.write_timeout = 1.0
+        serB.rts = True
+        time.sleep(0.05)
+        serA.write(b"CTS_OK")
+        time.sleep(0.05)
+        data = serB.read(serB.in_waiting or 64)
+        assert b"CTS_OK" in data, f"RTS/CTS 恢复后未收到期望数据，实际: {data}"
+        print("  [√] RTS/CTS 硬件流控阻塞与恢复校验成功！")
+
+        # 5.2 XON/XOFF 软件流控阻塞与恢复
+        serA.rtscts = False
+        serA.xonxoff = True
+        serA.reset_input_buffer()
+        serB.reset_input_buffer()
+        serA.write_timeout = 0.25
+
+        serB.write(b"\x13")  # XOFF
+        time.sleep(0.05)
+
+        xoff_blocked = False
+        try:
+            serA.write(b"XOFF_HOLD_TEST")
+        except serial.SerialTimeoutException:
+            xoff_blocked = True
+        assert xoff_blocked, "XON/XOFF 流控未生效：对端发送 XOFF 后写入未发生阻塞超时！"
+
+        serA.write_timeout = 1.0
+        serB.write(b"\x11")  # XON
+        time.sleep(0.05)
+        serA.write(b"XON_OK")
+        time.sleep(0.05)
+        data = serB.read(serB.in_waiting or 64)
+        assert b"XON_OK" in data, f"XON/XOFF 恢复后未收到期望数据，实际: {data}"
+        print("  [√] XON/XOFF 软件流控阻塞与恢复校验成功！")
+
+        # 5.3 超 128KB 写背压零丢包测试
+        serA.xonxoff = False
+        serA.rtscts = False
+        serA.write_timeout = 5.0
+        serA.reset_input_buffer()
+        serB.reset_input_buffer()
+
+        payload_size = 256 * 1024
+        payload = os.urandom(payload_size)
+        expected_md5 = hashlib.md5(payload).hexdigest()
+        received = bytearray()
+
+        def reader():
+            deadline = time.time() + 5.0
+            while len(received) < payload_size and time.time() < deadline:
+                chunk = serB.read(min(8192, payload_size - len(received)))
+                if chunk:
+                    received.extend(chunk)
+
+        t = threading.Thread(target=reader)
+        t.start()
+        serA.write(payload)
+        t.join(6.0)
+
+        assert len(received) == payload_size, f"写背压丢包！发送: {payload_size}, 接收: {len(received)}"
+        assert hashlib.md5(received).hexdigest() == expected_md5, "写背压 256KB 数据 MD5 校验失败！"
+        print("  [√] 256 KB 超缓冲写背压零丢包校验成功！")
+
+        # 5.4 双端同时以 rtscts=True 打开时应自动拉高 RTS/CTS 并可直接双向收发
+        port_a_name = serA.port
+        port_b_name = serB.port
+        baud = serA.baudrate
+        serA.close()
+        serB.close()
+        time.sleep(0.05)
+
+        dualA = serial.Serial(port_a_name, baud, rtscts=True, timeout=1.0, write_timeout=1.0)
+        dualB = serial.Serial(port_b_name, baud, rtscts=True, timeout=1.0, write_timeout=1.0)
+        try:
+            time.sleep(0.05)
+            assert dualA.cts and dualB.cts, f"双端开启硬件流控后 CTS 未自动拉高: A.cts={dualA.cts}, B.cts={dualB.cts}"
+            dualA.write(b"DUAL_HW_A2B")
+            dualB.write(b"DUAL_HW_B2A")
+            time.sleep(0.05)
+            assert dualB.read(dualB.in_waiting or 32) == b"DUAL_HW_A2B", "双端硬件流控 A->B 接收不一致！"
+            assert dualA.read(dualA.in_waiting or 32) == b"DUAL_HW_B2A", "双端硬件流控 B->A 接收不一致！"
+            print("  [√] 双端同时开启硬件流控自动就绪与双向收发校验成功！")
+        finally:
+            dualA.close()
+            dualB.close()
+
+        # 5.5 Break 信号暂停发送与对端 CE_BREAK (0x10) 错误标志检测
+        import ctypes
+        from ctypes import wintypes
+
+        class COMSTAT(ctypes.Structure):
+            _fields_ = [("flags", wintypes.DWORD), ("cbInQue", wintypes.DWORD), ("cbOutQue", wintypes.DWORD)]
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        brkA = serial.Serial(port_a_name, baud, timeout=1.0, write_timeout=0.25)
+        brkB = serial.Serial(port_b_name, baud, timeout=1.0, write_timeout=1.0)
+        try:
+            # 先清一次对端历史错误
+            init_errs = wintypes.DWORD()
+            init_stat = COMSTAT()
+            k32.ClearCommError(int(brkB._port_handle), ctypes.byref(init_errs), ctypes.byref(init_stat))
+
+            # 开启 Break：发送端应阻塞超时，接收端应收到 CE_BREAK (0x0010) 且读后清零
+            brkA.break_condition = True
+            time.sleep(0.05)
+
+            break_blocked = False
+            try:
+                brkA.write(b"BREAK_HOLD_TEST")
+            except serial.SerialTimeoutException:
+                break_blocked = True
+            assert break_blocked, "Break 未生效：打开 Break 后写入未发生阻塞超时！"
+
+            rx_errs = wintypes.DWORD()
+            rx_stat = COMSTAT()
+            assert k32.ClearCommError(int(brkB._port_handle), ctypes.byref(rx_errs), ctypes.byref(rx_stat)), "ClearCommError 调用失败！"
+            assert (rx_errs.value & 0x0010) != 0, f"对端未收到 CE_BREAK 错误标志，Errors=0x{rx_errs.value:x}"
+
+            # 再次读取应已清零
+            k32.ClearCommError(int(brkB._port_handle), ctypes.byref(rx_errs), ctypes.byref(rx_stat))
+            assert (rx_errs.value & 0x0010) == 0, f"CE_BREAK 读后未清零，Errors=0x{rx_errs.value:x}"
+
+            # 关闭 Break：应恢复正常发送并完整接收
+            brkA.write_timeout = 1.0
+            brkA.break_condition = False
+            time.sleep(0.05)
+            brkA.write(b"BREAK_OK")
+            time.sleep(0.05)
+            data = brkB.read(brkB.in_waiting or 32)
+            assert b"BREAK_OK" in data, f"Break 释放后未收到期望数据，实际: {data}"
+            print("  [√] Break 暂停发送、CE_BREAK 上报读后清零及恢复发送校验成功！")
+        finally:
+            brkA.break_condition = False
+            brkA.close()
+            brkB.close()
+    finally:
+        if not serA.is_open:
+            serA.open()
+        if not serB.is_open:
+            serB.open()
+        serA.rtscts = orig_rtscts_a
+        serA.xonxoff = orig_xonxoff_a
+        serA.write_timeout = orig_write_timeout_a
+
+
 def main():
     parser = argparse.ArgumentParser(description="VSerial 虚拟串口对互通测试工具")
     parser.add_argument("--portA", default="COM10", help="端口 A (默认: COM10)")
@@ -244,6 +417,7 @@ def main():
         test_burst_buffer(serA, serB, size_kb=32)
         test_streaming_transfer(serA, serB, size_mb=1)
         test_modem_signals(serA, serB)
+        test_flow_control_and_backpressure(serA, serB)
         print("\n=========================================================")
         print(" [√] 所有测试用例全部通过！虚拟串口对运行完全正常！")
         print("=========================================================")

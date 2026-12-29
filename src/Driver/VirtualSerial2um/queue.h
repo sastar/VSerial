@@ -46,6 +46,8 @@ typedef struct _QUEUE_CONTEXT
 
     WDFQUEUE        ReadQueue;          // 挂起读请求的手动队列
 
+    WDFQUEUE        WriteQueue;         // 挂起写请求的手动队列（流控阻塞/背压）
+
     WDFQUEUE        WaitMaskQueue;      // 挂起串口事件等待的手动队列
 
     PDEVICE_CONTEXT DeviceContext;      // 所属设备上下文指针
@@ -59,6 +61,23 @@ EVT_WDF_IO_QUEUE_IO_WRITE           EvtIoWrite;
 EVT_WDF_IO_QUEUE_IO_DEVICE_CONTROL  EvtIoDeviceControl;
 EVT_WDF_IO_QUEUE_IO_CANCELED_ON_QUEUE EvtIoCanceledOnQueue;
 EVT_WDF_TIMER                         EvtReadTimeoutTimer;
+EVT_WDF_TIMER                         EvtWriteTimeoutTimer;
+
+// 锁内流控与背压辅助函数（调用方必须已持有 PairChannel_Lock）
+ULONG
+QueueGetTxHoldReasonsLocked(
+    _In_  PDEVICE_CONTEXT   DeviceContext
+    );
+
+VOID
+QueueUpdateRxAutoFlowControlLocked(
+    _In_  PDEVICE_CONTEXT   ReceiverDevice
+    );
+
+VOID
+QueueResumePendingWritesLocked(
+    _In_  PDEVICE_CONTEXT   SourceDevice
+    );
 
 NTSTATUS
 QueueCreate(

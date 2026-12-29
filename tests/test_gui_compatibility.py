@@ -68,6 +68,27 @@ def test_gui_open_and_close(port_name="COM10"):
     print("  [√] 端口句柄打开成功！")
 
     try:
+        # 1.1 验证串口独占访问保护：重复打开同一端口应被拒绝 (ERROR_ACCESS_DENIED = 5)
+        print("[1.1] 验证串口独占访问保护 (重复 CreateFileW 应返回 ERROR_ACCESS_DENIED)...")
+        dup_handle = kernel32.CreateFileW(
+            port_path,
+            GENERIC_READ | GENERIC_WRITE,
+            0,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_OVERLAPPED,
+            None
+        )
+        if dup_handle != INVALID_HANDLE_VALUE:
+            kernel32.CloseHandle(dup_handle)
+            print("  [×] 独占保护失效：同一端口允许被重复打开！")
+            return False
+        dup_err = ctypes.get_last_error()
+        if dup_err != 5:
+            print(f"  [×] 独占保护返回了非预期错误码: {dup_err} (期望: 5)")
+            return False
+        print("  [√] 独占保护校验成功 (ERROR_ACCESS_DENIED)！")
+
         # 2. 模拟 Qt 必须调用的 GetCommProperties
         print("[2] 调用 GetCommProperties (VOFA+/Qt 必须依赖项)...")
         prop = COMMPROP()

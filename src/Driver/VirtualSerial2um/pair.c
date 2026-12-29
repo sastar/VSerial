@@ -269,6 +269,89 @@ PairChannel_GetRxBuffer(
 }
 
 VOID
+PairChannel_UpdateModemLinesLocked(
+    _In_ PDEVICE_CONTEXT SourceDevice
+    )
+{
+    PSERIAL_PAIR_CHANNEL channel = SourceDevice->PairChannel;
+    PDEVICE_CONTEXT peerDevice;
+    ULONG effectiveControl;
+    ULONG oldStatus;
+    ULONG eventMask = 0;
+
+    if (channel == NULL) {
+        return;
+    }
+
+    // 结合软件设置的 MCR、握手模式与高水位自动流控拉低标志，计算实际生效的控制线输出
+    ULONG rtsMode = SourceDevice->HandFlow.FlowReplace & SERIAL_RTS_MASK;
+    ULONG dtrMode = SourceDevice->HandFlow.ControlHandShake & SERIAL_DTR_MASK;
+
+    effectiveControl = SourceDevice->ModemControlRegister;
+
+    if (rtsMode == SERIAL_RTS_HANDSHAKE) {
+        if (SourceDevice->AutoRtsDeasserted) {
+            effectiveControl &= ~SERIAL_MCR_RTS;
+        } else {
+            effectiveControl |= SERIAL_MCR_RTS;
+        }
+    } else if (SourceDevice->AutoRtsDeasserted) {
+        effectiveControl &= ~SERIAL_MCR_RTS;
+    }
+
+    if (dtrMode == SERIAL_DTR_HANDSHAKE) {
+        if (SourceDevice->AutoDtrDeasserted) {
+            effectiveControl &= ~SERIAL_MCR_DTR;
+        } else {
+            effectiveControl |= SERIAL_MCR_DTR;
+        }
+    } else if (SourceDevice->AutoDtrDeasserted) {
+        effectiveControl &= ~SERIAL_MCR_DTR;
+    }
+
+    if (SourceDevice->PairRole == PAIR_ROLE_A) {
+        channel->ModemControlA = effectiveControl;
+        peerDevice = channel->DeviceB;
+    } else {
+        channel->ModemControlB = effectiveControl;
+        peerDevice = channel->DeviceA;
+    }
+
+    if (peerDevice != NULL) {
+        oldStatus = peerDevice->ModemStatus;
+
+        // Null-Modem 交叉映射逻辑：
+        // 1. 本端 RTS 对应对端 CTS
+        if (effectiveControl & SERIAL_MCR_RTS) {
+            peerDevice->ModemStatus |= SERIAL_CTS_STATE;
+        } else {
+            peerDevice->ModemStatus &= ~SERIAL_CTS_STATE;
+        }
+        if ((oldStatus ^ peerDevice->ModemStatus) & SERIAL_CTS_STATE) {
+            eventMask |= SERIAL_EV_CTS;
+        }
+
+        // 2. 本端 DTR 对应对端 DSR 与 DCD (RLSD)
+        if (effectiveControl & SERIAL_MCR_DTR) {
+            peerDevice->ModemStatus |= (SERIAL_DSR_STATE | SERIAL_DCD_STATE);
+        } else {
+            peerDevice->ModemStatus &= ~(SERIAL_DSR_STATE | SERIAL_DCD_STATE);
+        }
+        if ((oldStatus ^ peerDevice->ModemStatus) & SERIAL_DSR_STATE) {
+            eventMask |= SERIAL_EV_DSR;
+        }
+        if ((oldStatus ^ peerDevice->ModemStatus) & SERIAL_DCD_STATE) {
+            eventMask |= SERIAL_EV_RLSD;
+        }
+
+        // 仅在信号实际变化时通知对端事件等待队列
+        if (eventMask != 0) {
+            PairChannel_NotifyEvent(peerDevice, eventMask);
+        }
+    }
+}
+
+VOID
 PairChannel_UpdateModemLines(
     _In_ PDEVICE_CONTEXT SourceDevice,
     _In_ ULONG           NewModemControl
@@ -276,7 +359,6 @@ PairChannel_UpdateModemLines(
 {
     PSERIAL_PAIR_CHANNEL channel = SourceDevice->PairChannel;
     PDEVICE_CONTEXT peerDevice;
-    ULONG eventMask = 0;
 
     if (channel == NULL) {
         return;
@@ -284,46 +366,13 @@ PairChannel_UpdateModemLines(
 
     AcquireSRWLockExclusive(&channel->Lock);
 
-    if (SourceDevice->PairRole == PAIR_ROLE_A) {
-        channel->ModemControlA = NewModemControl;
-        peerDevice = channel->DeviceB;
-    } else {
-        channel->ModemControlB = NewModemControl;
-        peerDevice = channel->DeviceA;
-    }
+    SourceDevice->ModemControlRegister = NewModemControl;
+    PairChannel_UpdateModemLinesLocked(SourceDevice);
 
+    peerDevice = (SourceDevice->PairRole == PAIR_ROLE_A) ? channel->DeviceB : channel->DeviceA;
     if (peerDevice != NULL) {
-        // Null-Modem 交叉映射逻辑：
-        // 1. 本端 RTS 对应对端 CTS
-        if (NewModemControl & SERIAL_MCR_RTS) {
-            peerDevice->ModemStatus |= SERIAL_CTS_STATE;
-        } else {
-            peerDevice->ModemStatus &= ~SERIAL_CTS_STATE;
-        }
-        eventMask |= SERIAL_EV_CTS;
-
-        // 2. 本端 DTR 对应对端 DSR 与 DCD (RLSD)
-        if (NewModemControl & SERIAL_MCR_DTR) {
-            peerDevice->ModemStatus |= (SERIAL_DSR_STATE | SERIAL_DCD_STATE);
-        } else {
-            peerDevice->ModemStatus &= ~(SERIAL_DSR_STATE | SERIAL_DCD_STATE);
-        }
-        eventMask |= (SERIAL_EV_DSR | SERIAL_EV_RLSD);
-
-        // 唤醒对端正在等待的事件请求
-        if (peerDevice->WaitMaskQueue != NULL && (peerDevice->WaitMask & eventMask)) {
-            WDFREQUEST pendingRequest;
-            NTSTATUS status = WdfIoQueueRetrieveNextRequest(peerDevice->WaitMaskQueue, &pendingRequest);
-            if (NT_SUCCESS(status)) {
-                ULONG triggeredEvents = peerDevice->WaitMask & eventMask;
-                // 唤醒并返回
-                RequestCopyFromBuffer(pendingRequest, &triggeredEvents, sizeof(ULONG));
-                WdfRequestComplete(pendingRequest, STATUS_SUCCESS);
-            } else {
-                // 暂存历史事件
-                peerDevice->HistoryEvents |= (peerDevice->WaitMask & eventMask);
-            }
-        }
+        // 对端 CTS/DSR/DCD 恢复为高时，立即唤醒其因流控挂起的写请求
+        QueueResumePendingWritesLocked(peerDevice);
     }
 
     ReleaseSRWLockExclusive(&channel->Lock);

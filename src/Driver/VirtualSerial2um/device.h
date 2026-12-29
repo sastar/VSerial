@@ -53,12 +53,27 @@ typedef struct _DEVICE_CONTEXT
 
     // I/O 队列与事件同步
     WDFQUEUE                ReadQueue;
+    WDFQUEUE                WriteQueue;
     WDFQUEUE                WaitMaskQueue;
     WDFTIMER                ReadTimeoutTimer;
+    WDFTIMER                WriteTimeoutTimer;
     ULONG                   WaitMask;
     ULONG                   HistoryEvents;
     ULONG                   ModemStatus;
     WCHAR                   PortName[32];
+
+    // 流控运行状态标志
+    BOOLEAN                 TxHeldByXoff;
+    BOOLEAN                 AutoRtsDeasserted;
+    BOOLEAN                 AutoDtrDeasserted;
+    BOOLEAN                 AutoXoffSent;
+
+    // 串口通信错误标志（供 ClearCommError / GET_COMMSTATUS 读后清零）
+    ULONG                   CommErrors;
+
+    // 串口独占访问控制状态
+    volatile LONG           IsOpen;
+    WDFFILEOBJECT           ActiveFileObject;
 
     // 流控与特殊字符设置 (兼容 Qt / VOFA+ / Win32 API)
     SERIAL_HANDFLOW         HandFlow;
@@ -66,6 +81,15 @@ typedef struct _DEVICE_CONTEXT
 
 } DEVICE_CONTEXT, *PDEVICE_CONTEXT;
 
+// 请求级上下文，用于记录分片写请求的累计写入字节数
+typedef struct _REQUEST_CONTEXT
+{
+    size_t                  BytesWritten;
+} REQUEST_CONTEXT, *PREQUEST_CONTEXT;
+
+WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(REQUEST_CONTEXT, GetRequestContext);
+
+EVT_WDF_DEVICE_FILE_CREATE  EvtDeviceFileCreate;
 EVT_WDF_FILE_CLEANUP        EvtFileCleanup;
 EVT_WDF_FILE_CLOSE          EvtFileClose;
 
