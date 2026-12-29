@@ -10,7 +10,7 @@
 [![Driver](https://img.shields.io/badge/driver-UMDF%202.0-blue.svg)](https://learn.microsoft.com/zh-cn/windows-hardware/drivers/wdf/overview-of-the-umdf)
 [![Framework](https://img.shields.io/badge/.NET-8.0-512BD4.svg?logo=dotnet)](https://dotnet.microsoft.com/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v1.0.0-orange.svg)](https://github.com)
+[![Release](https://img.shields.io/badge/release-v2.0.1-orange.svg)](https://github.com/sastar/VSerial/releases)
 
 [English](README.md) | [简体中文](README_zh.md)
 
@@ -38,18 +38,18 @@ VSerial 能够在 Windows 系统中创建成对互通的虚拟串口（例如 `C
 3. **缓冲区较小**：默认 1 KB 的内部缓冲区在高波特率持续传输或突发数据包时容易发生溢出丢包。
 4. **项目停更**：上游项目已长期停止维护。
 
-VSerial 针对这些问题进行了重新设计：底层改用微软推荐的 **UMDF 2.0（用户模式驱动程序框架）**，驱动逻辑运行在用户态驱动宿主进程（`WUDFHost.exe`）中，驱动异常不会波及 Windows 内核。内部双向内存环形缓冲扩充至 **64 KB**，并通过 Windows SetupAPI 与 CfgMgr32 实现免重启的设备动态即插即用。
+VSerial 针对这些问题进行了重新设计：底层改用微软推荐的 **UMDF 2.0（用户模式驱动程序框架）**，驱动逻辑运行在用户态驱动宿主进程（`WUDFHost.exe`）中，驱动异常不会波及 Windows 内核。内部双向内存环形缓冲扩充至 **128 KB**，并通过 Windows SetupAPI 与 CfgMgr32 实现免重启的设备动态即插即用。
 
 ---
 
 ## 特性
 
-- **纯内存零调制解调器仿真**：成对端口间通过内存环形缓冲直接传输，支持标准异步串口事件（`WaitCommEvent`）。
+- **纯内存零调制解调器仿真**：成对端口间通过内存环形缓冲直接传输，支持标准异步串口事件（`WaitCommEvent`）、读超时、`BREAK` 信号通知与立即字符发送。
 - **硬件流控联锁**：完整映射控制信号线（RTS $\leftrightarrow$ CTS，DTR $\leftrightarrow$ DSR/DCD）。
-- **64 KB 环形缓冲**：双向各 64 KB 内存缓冲，避免高速通信溢出。
+- **128 KB 环形缓冲**：双向各 128 KB 内存缓冲，避免高速通信溢出。
 - **用户态驱动隔离**：基于 UMDF 2.0 运行于用户态，杜绝内核蓝屏风险。
-- **动态设备管理**：通过 SetupAPI 和 CfgMgr32 在运行时增删端口，无需重启系统。
-- **双端管理支持**：提供现代化 WPF 桌面端（支持中英双语切换）与独立命令行工具。
+- **动态设备管理**：通过 SetupAPI 和 CfgMgr32 在运行时增删端口，支持真实 Windows DriverStore 安装状态检测，无需重启系统。
+- **双端管理支持**：提供现代化 WPF 桌面端（支持中英双语热切换、行内快捷删除与 Pair ID / 端口冲突实时校验）与独立命令行工具。
 
 ---
 
@@ -65,9 +65,9 @@ VSerial 针对这些问题进行了重新设计：底层改用微软推荐的 **
 
 ## 安装说明
 
-从 [Releases](https://github.com) 页面下载安装包：
+从 [Releases](https://github.com/sastar/VSerial/releases) 页面下载安装包：
 
-- **安装程序** (`VSerial-Setup-v1.0.0-x64.exe`)：自动预安装驱动、桌面端并配置系统环境变量 `PATH`。
+- **安装程序** (`VSerial-Setup-v2.0.1-x64.exe`)：自动预安装驱动、桌面端并配置系统环境变量 `PATH`。
 
 > 提示：官方发布仅提供安装包版本。如需使用免安装绿色便携包，可参考下文自行从源码编译（`pwsh -File .\scripts\build_release.ps1 -BuildPortable`）。
 
@@ -77,19 +77,41 @@ VSerial 针对这些问题进行了重新设计：底层改用微软推荐的 **
 
 > 提示：管理系统硬件设备需要以管理员身份运行终端。
 
+### 驱动状态与生命周期管理
+```cmd
+vserial.exe status
+vserial.exe driver status
+vserial.exe driver install
+vserial.exe driver uninstall
+```
+
 ### 创建虚拟串口对
 ```cmd
+# 标准命令
 vserial.exe pair add --id 1 --portA COM10 --portB COM11
+
+# 快捷命令（自动分配 Pair ID）
+vserial.exe create COM10 COM11
+
+# 快捷命令（显式指定 Pair ID）
+vserial.exe create 1 COM10 COM11
 ```
 
 ### 查看已安装的串口对
 ```cmd
 vserial.exe pair list
+# 快捷命令
+vserial.exe list
 ```
 
-### 删除指定串口对
+### 删除虚拟串口对
 ```cmd
 vserial.exe pair remove --id 1
+vserial.exe delete 1
+
+# 清空所有串口对
+vserial.exe pair remove --all
+vserial.exe delete all
 ```
 
 ---
@@ -125,6 +147,9 @@ pwsh -File .\scripts\build_release.ps1
 
 # 按需额外生成免安装绿色便携包 (.zip)：
 pwsh -File .\scripts\build_release.ps1 -BuildPortable
+
+# 跳过安装包，仅生成绿色便携包 (.zip)：
+pwsh -File .\scripts\build_release.ps1 -SkipInstaller
 
 # 自定义覆盖版本号（默认读取根目录 Directory.Build.props）：
 pwsh -File .\scripts\build_release.ps1 -Version 2.1.0
