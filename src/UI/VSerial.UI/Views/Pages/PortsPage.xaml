@@ -1,0 +1,924 @@
+<UserControl x:Class="VSerial.UI.Views.Pages.PortsPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+    <Grid Margin="16,8,16,12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" /> <!-- 0. 页头与全局操作 -->
+            <RowDefinition Height="*" />    <!-- 1. 主体左右分栏（空态时显示全宽引导卡片） -->
+        </Grid.RowDefinitions>
+
+        <!-- 0. 紧凑单行页头与全局操作栏（右侧按钮支持自动折行，防止中英文窄窗下挤压标题） -->
+        <Grid Grid.Row="0" Margin="0,0,0,8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" MinWidth="120" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                <TextBlock Text="{DynamicResource Nav_Ports}"
+                           FontSize="17"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                           VerticalAlignment="Center" />
+                <Border Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                        CornerRadius="9"
+                        Padding="7,1"
+                        Margin="8,0,0,0"
+                        VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Pairs.Count}"
+                               FontSize="11"
+                               FontWeight="Bold"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </Border>
+            </StackPanel>
+
+            <WrapPanel Grid.Column="1"
+                       HorizontalAlignment="Right"
+                       VerticalAlignment="Center"
+                       Orientation="Horizontal">
+                <ui:Button Appearance="Primary"
+                           Icon="{ui:SymbolIcon Add24}"
+                           Content="{DynamicResource Btn_CreatePair}"
+                           Command="{Binding CreatePairCommand}"
+                           Padding="10,5"
+                           Margin="6,2,0,2" />
+                <ui:Button Icon="{ui:SymbolIcon ArrowClockwise24}"
+                           Content="{DynamicResource Btn_Refresh}"
+                           Command="{Binding RefreshCommand}"
+                           Padding="10,5"
+                           Margin="6,2,0,2" />
+                <ui:Button Icon="{ui:SymbolIcon ArrowExportUp24}"
+                           Content="{DynamicResource Btn_ExportProfile}"
+                           Command="{Binding ExportProfileCommand}"
+                           Padding="10,5"
+                           Margin="6,2,0,2" />
+                <ui:Button Icon="{ui:SymbolIcon ArrowImport24}"
+                           Content="{DynamicResource Btn_ImportProfile}"
+                           Command="{Binding ImportProfileCommand}"
+                           Padding="10,5"
+                           Margin="6,2,0,2" />
+                <ui:Button Appearance="Danger"
+                           Icon="{ui:SymbolIcon Broom24}"
+                           Content="{DynamicResource Btn_DeleteAll}"
+                           Command="{Binding DeleteAllPairsCommand}"
+                           Padding="10,5"
+                           Margin="6,2,0,2" />
+            </WrapPanel>
+        </Grid>
+
+        <!-- 1. 主体区域：左右分栏 Master-Detail 布局 -->
+        <Grid Grid.Row="1">
+            <!-- 有通道数据时展示左右分栏 -->
+            <Grid Visibility="{Binding HasPairs, Converter={StaticResource BoolToVisibilityConverter}}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="270" /> <!-- 左栏：虚拟通道列表 -->
+                    <ColumnDefinition Width="14" />  <!-- 分栏间距 -->
+                    <ColumnDefinition Width="*" />   <!-- 右栏：选中通道详情、拓扑与实时指标 -->
+                </Grid.ColumnDefinitions>
+
+                <!-- 左栏：虚拟通道列表卡片 -->
+                <Border Grid.Column="0"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Padding="12">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <!-- 列表标题栏 -->
+                        <Grid Grid.Row="0" Margin="4,0,4,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="{DynamicResource Ports_ChannelListTitle}"
+                                       FontSize="13.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                       VerticalAlignment="Center" />
+                            <Border Grid.Column="1"
+                                    Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                                    CornerRadius="8"
+                                    Padding="7,1"
+                                    VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Pairs.Count}"
+                                           FontSize="11"
+                                           FontWeight="Bold"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </Border>
+                        </Grid>
+
+                        <!-- 通道卡片列表 -->
+                        <ListBox Grid.Row="1"
+                                 ItemsSource="{Binding Pairs}"
+                                 SelectedItem="{Binding SelectedPair}"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 Padding="0,4,0,0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Margin" Value="0,2,0,6" />
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                                    <Setter Property="Cursor" Value="Hand" />
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ListBoxItem">
+                                                <Border x:Name="CardBorder"
+                                                        Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                                                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="8"
+                                                        SnapsToDevicePixels="True">
+                                                    <Border.RenderTransform>
+                                                        <TranslateTransform x:Name="CardTranslate" Y="0" />
+                                                    </Border.RenderTransform>
+                                                    <Grid>
+                                                        <Rectangle x:Name="ActiveBar"
+                                                                   Width="3.5"
+                                                                   Margin="0,10,0,10"
+                                                                   HorizontalAlignment="Left"
+                                                                   RadiusX="2" RadiusY="2"
+                                                                   Fill="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                                                   Opacity="0" />
+                                                        <ContentPresenter Margin="14,11,12,11" />
+                                                    </Grid>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="CardBorder" Property="Background" Value="{DynamicResource ControlFillColorTertiaryBrush}" />
+                                                        <Trigger.EnterActions>
+                                                            <BeginStoryboard>
+                                                                <Storyboard>
+                                                                    <DoubleAnimation Storyboard.TargetName="CardTranslate"
+                                                                                     Storyboard.TargetProperty="Y"
+                                                                                     To="-1.5" Duration="0:0:0.14">
+                                                                        <DoubleAnimation.EasingFunction>
+                                                                            <CubicEase EasingMode="EaseOut" />
+                                                                        </DoubleAnimation.EasingFunction>
+                                                                    </DoubleAnimation>
+                                                                </Storyboard>
+                                                            </BeginStoryboard>
+                                                        </Trigger.EnterActions>
+                                                        <Trigger.ExitActions>
+                                                            <BeginStoryboard>
+                                                                <Storyboard>
+                                                                    <DoubleAnimation Storyboard.TargetName="CardTranslate"
+                                                                                     Storyboard.TargetProperty="Y"
+                                                                                     To="0" Duration="0:0:0.16">
+                                                                        <DoubleAnimation.EasingFunction>
+                                                                            <CubicEase EasingMode="EaseOut" />
+                                                                        </DoubleAnimation.EasingFunction>
+                                                                    </DoubleAnimation>
+                                                                </Storyboard>
+                                                            </BeginStoryboard>
+                                                        </Trigger.ExitActions>
+                                                    </Trigger>
+                                                    <Trigger Property="IsSelected" Value="True">
+                                                        <Setter TargetName="CardBorder" Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+                                                        <Setter TargetName="CardBorder" Property="BorderBrush" Value="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                                                        <Trigger.EnterActions>
+                                                            <BeginStoryboard>
+                                                                <Storyboard>
+                                                                    <DoubleAnimation Storyboard.TargetName="ActiveBar"
+                                                                                     Storyboard.TargetProperty="Opacity"
+                                                                                     To="1" Duration="0:0:0.18" />
+                                                                </Storyboard>
+                                                            </BeginStoryboard>
+                                                        </Trigger.EnterActions>
+                                                        <Trigger.ExitActions>
+                                                            <BeginStoryboard>
+                                                                <Storyboard>
+                                                                    <DoubleAnimation Storyboard.TargetName="ActiveBar"
+                                                                                     Storyboard.TargetProperty="Opacity"
+                                                                                     To="0" Duration="0:0:0.15" />
+                                                                </Storyboard>
+                                                            </BeginStoryboard>
+                                                        </Trigger.ExitActions>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel>
+                                        <!-- 第一行：类型胶囊 + 编号 | 状态圆点与文本 -->
+                                        <Grid Margin="0,0,0,7">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Border Background="#183B82F6"
+                                                        BorderBrush="{Binding ChannelType, Converter={StaticResource ChannelTypeToBrushConverter}}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="4"
+                                                        Padding="6,1"
+                                                        Margin="0,0,6,0">
+                                                    <TextBlock Text="{Binding ChannelType, Converter={StaticResource ChannelTypeToBadgeTextConverter}}"
+                                                               FontSize="10"
+                                                               FontWeight="Bold"
+                                                               Foreground="{Binding ChannelType, Converter={StaticResource ChannelTypeToBrushConverter}}" />
+                                                </Border>
+                                                <TextBlock Text="{Binding PairId, StringFormat='#{0}'}"
+                                                           FontSize="12"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                           VerticalAlignment="Center" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Ellipse Width="7" Height="7"
+                                                         Margin="0,0,5,0"
+                                                         Fill="{Binding Status, Converter={StaticResource PairStatusToBrushConverter}}" />
+                                                <TextBlock Text="{Binding Status, Converter={StaticResource PairStatusToTextConverter}}"
+                                                           FontSize="11"
+                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <!-- 第二行：完整通道名称 -->
+                                        <TextBlock Text="{Binding DisplayName}"
+                                                   FontSize="14.5"
+                                                   FontWeight="Bold"
+                                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </Grid>
+                </Border>
+
+                <!-- 右栏：选中通道详情面板 -->
+                <Border Grid.Column="2"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="10">
+                    <Grid>
+                        <!-- 未选中通道时的引导提示 -->
+                        <StackPanel VerticalAlignment="Center"
+                                    HorizontalAlignment="Center"
+                                    Margin="24"
+                                    Visibility="{Binding HasSelectedPair, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Inverse}">
+                            <ui:SymbolIcon Symbol="SelectObject24"
+                                           FontSize="38"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                           Margin="0,0,0,10" />
+                            <TextBlock Text="{DynamicResource Ports_SelectChannelTip}"
+                                       FontSize="13"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                       TextWrapping="Wrap"
+                                       TextAlignment="Center" />
+                        </StackPanel>
+
+                        <!-- 选中通道详情内容 -->
+                        <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      Visibility="{Binding HasSelectedPair, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <StackPanel Margin="20,16,20,16">
+                                <!-- 详情顶栏：分层排版，确保大号标题与操作按钮互不挤压遮挡 -->
+                                <StackPanel Margin="0,0,0,16">
+                                    <!-- 第 1 行：类型胶囊 + 编号 + 状态胶囊 + 波特率限速徽章 -->
+                                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,6">
+                                        <Border Background="#183B82F6"
+                                                BorderBrush="{Binding SelectedPair.ChannelType, Converter={StaticResource ChannelTypeToBrushConverter}}"
+                                                BorderThickness="1"
+                                                CornerRadius="4"
+                                                Padding="7,1.5"
+                                                Margin="0,0,8,2"
+                                                VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding SelectedPair.ChannelType, Converter={StaticResource ChannelTypeToBadgeTextConverter}}"
+                                                       FontSize="11"
+                                                       FontWeight="Bold"
+                                                       Foreground="{Binding SelectedPair.ChannelType, Converter={StaticResource ChannelTypeToBrushConverter}}" />
+                                        </Border>
+                                        <TextBlock Text="{Binding SelectedPair.PairId, StringFormat='#{0}'}"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,10,2" />
+                                        <Border CornerRadius="10"
+                                                Padding="9,2"
+                                                Margin="0,0,8,2"
+                                                VerticalAlignment="Center"
+                                                Background="{Binding SelectedPair.Status, Converter={StaticResource PairStatusToBrushConverter}}">
+                                            <TextBlock Text="{Binding SelectedPair.Status, Converter={StaticResource PairStatusToTextConverter}}"
+                                                       FontSize="11"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="#FFFFFF" />
+                                        </Border>
+                                        <Border CornerRadius="10"
+                                                Padding="9,2"
+                                                Margin="0,0,8,2"
+                                                VerticalAlignment="Center"
+                                                Background="#1F3B82F6"
+                                                BorderBrush="#663B82F6"
+                                                BorderThickness="1"
+                                                Visibility="{Binding IsSelectedPairEmulateBaudEnabled, Converter={StaticResource BoolToVisibilityConverter}}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <ui:SymbolIcon Symbol="Timer24"
+                                                               FontSize="12"
+                                                               Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                                               Margin="0,0,4,0"
+                                                               VerticalAlignment="Center" />
+                                                <TextBlock Text="{DynamicResource Badge_BaudPaceOn}"
+                                                           FontSize="11"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" />
+                                            </StackPanel>
+                                        </Border>
+                                        <Border CornerRadius="10"
+                                                Padding="9,2"
+                                                Margin="0,0,8,2"
+                                                VerticalAlignment="Center"
+                                                Background="#1F10B981"
+                                                BorderBrush="#6610B981"
+                                                BorderThickness="1"
+                                                Visibility="{Binding IsSelectedPairHasPhysicalPort, Converter={StaticResource BoolToVisibilityConverter}}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <ui:SymbolIcon Symbol="PlugConnected24"
+                                                               FontSize="12"
+                                                               Foreground="#10B981"
+                                                               Margin="0,0,4,0"
+                                                               VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding SelectedPairBridgeStatusText}"
+                                                           FontSize="11"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="#10B981" />
+                                            </StackPanel>
+                                        </Border>
+                                    </WrapPanel>
+
+                                    <!-- 第 2 行：完整通道名称独占整行，支持自动换行 -->
+                                    <TextBlock Text="{Binding SelectedPair.DisplayName}"
+                                               FontSize="20"
+                                               FontWeight="Bold"
+                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,0,0,10" />
+
+                                    <!-- 第 3 行：独立自适应操作按钮组（直接绑定 ViewModel 本地化属性，确保热切换即时生效） -->
+                                    <WrapPanel Orientation="Horizontal">
+                                        <ui:Button Icon="{ui:SymbolIcon Power24}"
+                                                   Content="{Binding ToggleEnableButtonText}"
+                                                   Command="{Binding TogglePairEnabledCommand}"
+                                                   Padding="12,6"
+                                                   FontSize="12"
+                                                   Margin="0,0,8,6">
+                                            <ui:Button.Style>
+                                                <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsSelectedPairDisabled}" Value="True">
+                                                            <Setter Property="Appearance" Value="Primary" />
+                                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </ui:Button.Style>
+                                        </ui:Button>
+                                        <ui:Button Icon="{ui:SymbolIcon Timer24}"
+                                                   Content="{Binding ToggleBaudPaceButtonText}"
+                                                   Command="{Binding ToggleEmulateBaudCommand}"
+                                                   Padding="12,6"
+                                                   FontSize="12"
+                                                   Margin="0,0,8,6">
+                                            <ui:Button.Style>
+                                                <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsSelectedPairEmulateBaudEnabled}" Value="True">
+                                                            <Setter Property="Appearance" Value="Primary" />
+                                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </ui:Button.Style>
+                                        </ui:Button>
+                                        <ui:Button Icon="{ui:SymbolIcon PlugConnected24}"
+                                                   Content="{Binding ToggleBridgeButtonText}"
+                                                   Command="{Binding ToggleBridgeCommand}"
+                                                   Padding="12,6"
+                                                   FontSize="12"
+                                                   Margin="0,0,8,6"
+                                                   Visibility="{Binding IsSelectedPairHasPhysicalPort, Converter={StaticResource BoolToVisibilityConverter}}">
+                                            <ui:Button.Style>
+                                                <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsSelectedPairBridgeRunning}" Value="True">
+                                                            <Setter Property="Appearance" Value="Primary" />
+                                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </ui:Button.Style>
+                                        </ui:Button>
+                                        <ui:Button Appearance="Danger"
+                                                   Icon="{ui:SymbolIcon Delete24}"
+                                                   Content="{DynamicResource Btn_DeleteRow}"
+                                                   Command="{Binding DeletePairCommand}"
+                                                   CommandParameter="{Binding SelectedPair}"
+                                                   Padding="12,6"
+                                                   FontSize="12"
+                                                   Margin="0,0,8,6" />
+                                    </WrapPanel>
+                                </StackPanel>
+
+                                <!-- 连接拓扑区 -->
+                                <TextBlock Text="{DynamicResource Ports_TopologyTitle}"
+                                           FontSize="13.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                           Margin="0,0,0,8" />
+                                <Border Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Padding="16,14"
+                                        Margin="0,0,0,18">
+                                    <Grid>
+                                        <!-- 双端/分流/汇聚拓扑（两侧垂直居中 + 精准连接线不穿圆心） -->
+                                        <Grid Visibility="{Binding HasSelectedPairTargetPorts, Converter={StaticResource BoolToVisibilityConverter}}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="136" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <!-- 源端端口集合（垂直居中对齐） -->
+                                            <ItemsControl Grid.Column="0"
+                                                          ItemsSource="{Binding SelectedPairSourcePorts}"
+                                                          VerticalAlignment="Center">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Border Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                                                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="8"
+                                                                Padding="12,10"
+                                                                Margin="0,3">
+                                                            <Grid>
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                    <ColumnDefinition Width="*" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <Ellipse Grid.Column="0"
+                                                                         Width="10" Height="10"
+                                                                         Margin="0,0,10,0"
+                                                                         VerticalAlignment="Center"
+                                                                         Fill="{Binding Converter={StaticResource PairStatusToBrushConverter}}" />
+                                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                                        <TextBlock Text="{Binding TopologyDisplayName}"
+                                                                                   FontSize="15"
+                                                                                   FontWeight="Bold"
+                                                                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                                                                   TextTrimming="CharacterEllipsis" />
+                                                                        <Border Background="#1AF59E0B"
+                                                                                BorderBrush="#55F59E0B"
+                                                                                BorderThickness="1"
+                                                                                CornerRadius="4"
+                                                                                Padding="5,0.5"
+                                                                                Margin="6,0,0,0"
+                                                                                VerticalAlignment="Center"
+                                                                                Visibility="{Binding IsPhysicalBridge, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                                            <TextBlock Text="HW"
+                                                                                       FontSize="9.5"
+                                                                                       FontWeight="Bold"
+                                                                                       Foreground="#D97706" />
+                                                                        </Border>
+                                                                    </StackPanel>
+                                                                    <TextBlock Text="{Binding Converter={StaticResource PortStatusToTextConverter}}"
+                                                                               FontSize="11.5"
+                                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                                               TextTrimming="CharacterEllipsis" />
+                                                                </StackPanel>
+                                                            </Grid>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+
+                                            <!-- 中间连接器：左右线止于圆环外沿 + 下方独立模式标签胶囊 -->
+                                            <Grid Grid.Column="1" VerticalAlignment="Center" Margin="6,0">
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+
+                                                <Grid Grid.Row="0" VerticalAlignment="Center">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <!-- 左侧连接线与端头圆点 -->
+                                                    <Grid Grid.Column="0" VerticalAlignment="Center">
+                                                        <Ellipse Width="5" Height="5"
+                                                                 HorizontalAlignment="Left"
+                                                                 Fill="{Binding SelectedPair.ChannelType, Converter={StaticResource ChannelTypeToBrushConverter}}"
+                                                                 Opacity="0.75" />
+                                                        <Rectangle Height="2"
+                                                                   Margin="4,0,0,0"
+                                                                   Fill="{Binding SelectedPair.ChannelType, Converter={StaticResource ChannelTypeToBrushConverter}}"
+                                                                   Opacity="0.55"
+                                                                   VerticalAlignment="Center" />
+                                                    </Grid>
+
+                                                    <!-- 居中圆环徽章（干净无穿线） -->
+                                                    <Border Grid.Column="1"
+                                                            Width="38" Height="38"
+                                                            CornerRadius="19"
+                                                            Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                                                            BorderBrush="{Binding SelectedPair.ChannelType, Converter={StaticResource ChannelTypeToBrushConverter}}"
+                                                            BorderThickness="1.75"
+                                                            HorizontalAlignment="Center"
+                                                            VerticalAlignment="Center">
+                                                        <TextBlock Text="⇄"
+                                                                   FontSize="17"
+                                                                   FontWeight="Bold"
+                                                                   Foreground="{Binding SelectedPair.ChannelType, Converter={StaticResource ChannelTypeToBrushConverter}}"
+                                                                   HorizontalAlignment="Center"
+                                                                   VerticalAlignment="Center" />
+                                                    </Border>
+
+                                                    <!-- 右侧连接线与端头圆点 -->
+                                                    <Grid Grid.Column="2" VerticalAlignment="Center">
+                                                        <Rectangle Height="2"
+                                                                   Margin="0,0,4,0"
+                                                                   Fill="{Binding SelectedPair.ChannelType, Converter={StaticResource ChannelTypeToBrushConverter}}"
+                                                                   Opacity="0.55"
+                                                                   VerticalAlignment="Center" />
+                                                        <Ellipse Width="5" Height="5"
+                                                                 HorizontalAlignment="Right"
+                                                                 Fill="{Binding SelectedPair.ChannelType, Converter={StaticResource ChannelTypeToBrushConverter}}"
+                                                                 Opacity="0.75" />
+                                                    </Grid>
+                                                </Grid>
+
+                                                <!-- 独立拓扑模式标签胶囊 -->
+                                                <Border Grid.Row="1"
+                                                        Margin="0,8,0,0"
+                                                        Padding="8,2"
+                                                        CornerRadius="8"
+                                                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                                                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                        BorderThickness="1"
+                                                        HorizontalAlignment="Center">
+                                                    <TextBlock Text="{Binding SelectedPair.ChannelType, Converter={StaticResource ChannelTypeToTopologyLabelConverter}}"
+                                                               FontSize="10.5"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                               TextAlignment="Center"
+                                                               TextWrapping="Wrap" />
+                                                </Border>
+                                            </Grid>
+
+                                            <!-- 目标端端口集合（垂直居中对齐） -->
+                                            <ItemsControl Grid.Column="2"
+                                                          ItemsSource="{Binding SelectedPairTargetPorts}"
+                                                          VerticalAlignment="Center">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Border Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                                                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="8"
+                                                                Padding="12,10"
+                                                                Margin="0,3">
+                                                            <Grid>
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                    <ColumnDefinition Width="*" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <Ellipse Grid.Column="0"
+                                                                         Width="10" Height="10"
+                                                                         Margin="0,0,10,0"
+                                                                         VerticalAlignment="Center"
+                                                                         Fill="{Binding Converter={StaticResource PairStatusToBrushConverter}}" />
+                                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                                        <TextBlock Text="{Binding TopologyDisplayName}"
+                                                                                   FontSize="15"
+                                                                                   FontWeight="Bold"
+                                                                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                                                                   TextTrimming="CharacterEllipsis" />
+                                                                        <Border Background="#1AF59E0B"
+                                                                                BorderBrush="#55F59E0B"
+                                                                                BorderThickness="1"
+                                                                                CornerRadius="4"
+                                                                                Padding="5,0.5"
+                                                                                Margin="6,0,0,0"
+                                                                                VerticalAlignment="Center"
+                                                                                Visibility="{Binding IsPhysicalBridge, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                                            <TextBlock Text="HW"
+                                                                                       FontSize="9.5"
+                                                                                       FontWeight="Bold"
+                                                                                       Foreground="#D97706" />
+                                                                        </Border>
+                                                                    </StackPanel>
+                                                                    <TextBlock Text="{Binding Converter={StaticResource PortStatusToTextConverter}}"
+                                                                               FontSize="11.5"
+                                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                                               TextTrimming="CharacterEllipsis" />
+                                                                </StackPanel>
+                                                            </Grid>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </Grid>
+
+                                        <!-- 单组拓扑（Loopback 自环 / Bundle 总线）：居中自适应展示全部成员 -->
+                                        <StackPanel Visibility="{Binding HasSelectedPairTargetPorts, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Inverse}">
+                                            <TextBlock Text="{Binding SelectedPair.ChannelType, Converter={StaticResource ChannelTypeToTopologyLabelConverter}}"
+                                                       FontSize="11.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{Binding SelectedPair.ChannelType, Converter={StaticResource ChannelTypeToBrushConverter}}"
+                                                       HorizontalAlignment="Center"
+                                                       Margin="0,0,0,8" />
+                                            <ItemsControl ItemsSource="{Binding SelectedPairSourcePorts}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <WrapPanel HorizontalAlignment="Center" />
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Border Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                                                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="8"
+                                                                Padding="14,10"
+                                                                Margin="6,4"
+                                                                MinWidth="136">
+                                                            <Grid>
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                    <ColumnDefinition Width="*" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <Ellipse Grid.Column="0"
+                                                                         Width="10" Height="10"
+                                                                         Margin="0,0,10,0"
+                                                                         VerticalAlignment="Center"
+                                                                         Fill="{Binding Converter={StaticResource PairStatusToBrushConverter}}" />
+                                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                                    <TextBlock Text="{Binding PortName}"
+                                                                               FontSize="15"
+                                                                               FontWeight="Bold"
+                                                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                                                    <TextBlock Text="{Binding Converter={StaticResource PortStatusToTextConverter}}"
+                                                                               FontSize="11.5"
+                                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                                </StackPanel>
+                                                            </Grid>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+
+                                <!-- 成员端口实时状态区 -->
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <ui:SymbolIcon Symbol="Pulse24"
+                                                   FontSize="15"
+                                                   Foreground="{DynamicResource SystemAccentColorPrimaryBrush}"
+                                                   Margin="0,0,6,0"
+                                                   VerticalAlignment="Center" />
+                                    <TextBlock Text="{DynamicResource Ports_MemberMonitorTitle}"
+                                               FontSize="13.5"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+
+                                <ItemsControl ItemsSource="{Binding SelectedPairMemberMetrics}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Margin="0,0,0,10"
+                                                    Padding="14,12"
+                                                    Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                                                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="8">
+                                                <StackPanel>
+                                                    <!-- 顶行：端口名 + 帧参数 | 呼吸状态胶囊 -->
+                                                    <Grid Margin="0,0,0,10">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding DisplayPortName}"
+                                                                       FontSize="14.5"
+                                                                       FontWeight="Bold"
+                                                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                                                       Margin="0,0,6,0"
+                                                                       VerticalAlignment="Center" />
+                                                            <Border Background="#1AF59E0B"
+                                                                    BorderBrush="#55F59E0B"
+                                                                    BorderThickness="1"
+                                                                    CornerRadius="4"
+                                                                    Padding="5,0.5"
+                                                                    Margin="0,0,8,0"
+                                                                    VerticalAlignment="Center"
+                                                                    Visibility="{Binding IsPhysicalBridge, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                                <TextBlock Text="HW"
+                                                                           FontSize="9.5"
+                                                                           FontWeight="Bold"
+                                                                           Foreground="#D97706" />
+                                                            </Border>
+                                                            <TextBlock Text="{Binding LineFormat}"
+                                                                       FontSize="11.5"
+                                                                       FontWeight="SemiBold"
+                                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                                       VerticalAlignment="Center" />
+                                                        </WrapPanel>
+                                                        <Border Grid.Column="1"
+                                                                CornerRadius="8"
+                                                                Padding="8,2"
+                                                                VerticalAlignment="Center"
+                                                                Background="{DynamicResource CardBackgroundFillColorDefaultBrush}">
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <Ellipse Width="7" Height="7" Margin="0,0,5,0" VerticalAlignment="Center">
+                                                                    <Ellipse.Style>
+                                                                        <Style TargetType="Ellipse">
+                                                                            <Setter Property="Fill" Value="#94A3B8" />
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding IsOpen}" Value="True">
+                                                                                    <Setter Property="Fill" Value="#10B981" />
+                                                                                    <DataTrigger.EnterActions>
+                                                                                        <BeginStoryboard x:Name="PulseSb">
+                                                                                            <Storyboard RepeatBehavior="Forever" AutoReverse="True">
+                                                                                                <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                                                                                                                 From="1.0" To="0.35" Duration="0:0:0.9" />
+                                                                                            </Storyboard>
+                                                                                        </BeginStoryboard>
+                                                                                    </DataTrigger.EnterActions>
+                                                                                    <DataTrigger.ExitActions>
+                                                                                        <StopStoryboard BeginStoryboardName="PulseSb" />
+                                                                                    </DataTrigger.ExitActions>
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </Ellipse.Style>
+                                                                </Ellipse>
+                                                                <TextBlock FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+                                                                    <TextBlock.Style>
+                                                                        <Style TargetType="TextBlock">
+                                                                            <Setter Property="Text" Value="{DynamicResource Monitor_StateIdle}" />
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding IsOpen}" Value="True"><Setter Property="Text" Value="{DynamicResource Monitor_StateOpen}" /></DataTrigger>
+                                                                                <DataTrigger Binding="{Binding IsAvailable}" Value="False"><Setter Property="Text" Value="{DynamicResource Monitor_StateOffline}" /></DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </TextBlock.Style>
+                                                                </TextBlock>
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </Grid>
+
+                                                    <!-- 中间：RX / TX 双列统计卡片 -->
+                                                    <UniformGrid Columns="2" Margin="0,0,0,8">
+                                                        <Border Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                                                                CornerRadius="6"
+                                                                Padding="10,8"
+                                                                Margin="0,0,5,0">
+                                                            <StackPanel>
+                                                                <TextBlock Text="{DynamicResource Monitor_RxLabel}"
+                                                                           FontSize="11"
+                                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                                <TextBlock Text="{Binding RxBytesTotal, StringFormat='{}{0} B'}"
+                                                                           FontSize="14"
+                                                                           FontWeight="Bold"
+                                                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                                                           Margin="0,2,0,1" />
+                                                                <TextBlock Text="{Binding RxRateDisplay}"
+                                                                           FontSize="11.5"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="#10B981" />
+                                                            </StackPanel>
+                                                        </Border>
+                                                        <Border Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                                                                CornerRadius="6"
+                                                                Padding="10,8"
+                                                                Margin="5,0,0,0">
+                                                            <StackPanel>
+                                                                <TextBlock Text="{DynamicResource Monitor_TxLabel}"
+                                                                           FontSize="11"
+                                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                                <TextBlock Text="{Binding TxBytesTotal, StringFormat='{}{0} B'}"
+                                                                           FontSize="14"
+                                                                           FontWeight="Bold"
+                                                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                                                           Margin="0,2,0,1" />
+                                                                <TextBlock Text="{Binding TxRateDisplay}"
+                                                                           FontSize="11.5"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="#3B82F6" />
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </UniformGrid>
+
+                                                    <!-- 队列与挂起信息行（使用独立 TextBlock，避免 Run 在 DataTemplate 中不随语言热更新） -->
+                                                    <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                                        <TextBlock Text="{DynamicResource Monitor_RxQueueLabel}"
+                                                                   FontSize="11.5"
+                                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                        <TextBlock Text="{Binding RxQueueUsed, StringFormat=': {0} B'}"
+                                                                   FontSize="11.5"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                                   Margin="0,0,10,0" />
+                                                        <TextBlock Text="·"
+                                                                   FontSize="11.5"
+                                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                                   Margin="0,0,10,0" />
+                                                        <TextBlock Text="{DynamicResource Monitor_PendingTxLabel}"
+                                                                   FontSize="11.5"
+                                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                        <TextBlock Text="{Binding PendingWrites, StringFormat=': {0}'}"
+                                                                   FontSize="11.5"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                    </WrapPanel>
+
+                                                    <!-- 控制线信号灯（WrapPanel 自适应折行） -->
+                                                    <WrapPanel Orientation="Horizontal">
+                                                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Ellipse Width="7" Height="7" Margin="0,0,4,0"><Ellipse.Style><Style TargetType="Ellipse"><Setter Property="Fill" Value="#94A3B8"/><Style.Triggers><DataTrigger Binding="{Binding IsRtsOn}" Value="True"><Setter Property="Fill" Value="#10B981"/></DataTrigger></Style.Triggers></Style></Ellipse.Style></Ellipse><TextBlock Text="RTS" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></StackPanel>
+                                                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Ellipse Width="7" Height="7" Margin="0,0,4,0"><Ellipse.Style><Style TargetType="Ellipse"><Setter Property="Fill" Value="#94A3B8"/><Style.Triggers><DataTrigger Binding="{Binding IsCtsOn}" Value="True"><Setter Property="Fill" Value="#10B981"/></DataTrigger></Style.Triggers></Style></Ellipse.Style></Ellipse><TextBlock Text="CTS" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></StackPanel>
+                                                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Ellipse Width="7" Height="7" Margin="0,0,4,0"><Ellipse.Style><Style TargetType="Ellipse"><Setter Property="Fill" Value="#94A3B8"/><Style.Triggers><DataTrigger Binding="{Binding IsDtrOn}" Value="True"><Setter Property="Fill" Value="#10B981"/></DataTrigger></Style.Triggers></Style></Ellipse.Style></Ellipse><TextBlock Text="DTR" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></StackPanel>
+                                                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Ellipse Width="7" Height="7" Margin="0,0,4,0"><Ellipse.Style><Style TargetType="Ellipse"><Setter Property="Fill" Value="#94A3B8"/><Style.Triggers><DataTrigger Binding="{Binding IsDsrOn}" Value="True"><Setter Property="Fill" Value="#10B981"/></DataTrigger></Style.Triggers></Style></Ellipse.Style></Ellipse><TextBlock Text="DSR" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></StackPanel>
+                                                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Ellipse Width="7" Height="7" Margin="0,0,4,0"><Ellipse.Style><Style TargetType="Ellipse"><Setter Property="Fill" Value="#94A3B8"/><Style.Triggers><DataTrigger Binding="{Binding IsDcdOn}" Value="True"><Setter Property="Fill" Value="#10B981"/></DataTrigger></Style.Triggers></Style></Ellipse.Style></Ellipse><TextBlock Text="DCD" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></StackPanel>
+                                                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Ellipse Width="7" Height="7" Margin="0,0,4,0"><Ellipse.Style><Style TargetType="Ellipse"><Setter Property="Fill" Value="#94A3B8"/><Style.Triggers><DataTrigger Binding="{Binding IsBreakOn}" Value="True"><Setter Property="Fill" Value="#EF4444"/></DataTrigger></Style.Triggers></Style></Ellipse.Style></Ellipse><TextBlock Text="BRK" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></StackPanel>
+                                                        <TextBlock Text="{Binding HoldReasonSummary}"
+                                                                   FontSize="11"
+                                                                   FontWeight="Bold"
+                                                                   Foreground="#D97706"
+                                                                   Margin="0,0,0,2"
+                                                                   Visibility="{Binding IsTxHeld, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                    </WrapPanel>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- 空态占位提示 -->
+            <Border Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVisibilityConverter}}">
+                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="24">
+                    <ui:SymbolIcon Symbol="PlugDisconnected24"
+                                   FontSize="44"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,0,0,12" />
+                    <TextBlock Text="{DynamicResource Empty_Title}"
+                               FontSize="16"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                               HorizontalAlignment="Center"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"
+                               Margin="0,0,0,6" />
+                    <TextBlock Text="{DynamicResource Empty_Desc}"
+                               FontSize="12.5"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               HorizontalAlignment="Center"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"
+                               MaxWidth="460"
+                               Margin="0,0,0,16" />
+                    <ui:Button Appearance="Primary"
+                               Icon="{ui:SymbolIcon Add24}"
+                               Content="{DynamicResource Btn_CreatePair}"
+                               Command="{Binding CreatePairCommand}"
+                               HorizontalAlignment="Center" />
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

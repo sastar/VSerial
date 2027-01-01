@@ -10,7 +10,7 @@
 [![Driver](https://img.shields.io/badge/driver-UMDF%202.0-blue.svg)](https://learn.microsoft.com/zh-cn/windows-hardware/drivers/wdf/overview-of-the-umdf)
 [![Framework](https://img.shields.io/badge/.NET-8.0-512BD4.svg?logo=dotnet)](https://dotnet.microsoft.com/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v2.1.0-orange.svg)](https://github.com/sastar/VSerial/releases)
+[![Release](https://img.shields.io/badge/release-v2.3.1-orange.svg)](https://github.com/sastar/VSerial/releases)
 
 [English](README.md) | [简体中文](README_zh.md)
 
@@ -50,7 +50,10 @@ VSerial 针对这些问题进行了重新设计：底层改用微软推荐的 **
 - **128 KB 环形缓冲与写背压队列**：双向各 128 KB 内存缓冲，配合 FIFO 挂起写队列与写超时机制，突发大吞吐下避免静默丢包。
 - **用户态驱动隔离**：基于 UMDF 2.0 运行于用户态，杜绝内核蓝屏风险。
 - **动态设备管理**：通过 SetupAPI 和 CfgMgr32 在运行时增删端口，支持真实 Windows DriverStore 安装状态检测，无需重启系统。
-- **双端管理支持**：提供现代化 WPF 桌面端（支持中英双语热切换、行内快捷删除与 Pair ID / 端口冲突实时校验）与独立命令行工具。
+- **双端管理支持**：提供现代化 WPF 桌面端（支持中英双语热切换、实时监控面板、启/禁用控制、JSON 配置导入导出、行内快捷删除与 Pair ID / 端口冲突实时校验）与独立命令行工具。
+- **无侵入实时监控与波特率限速**：内置只读监控通道（`\\.\COMx\monitor`），在不影响独占打开的前提下实时展示打开状态、帧格式、RX/TX 字节数与速率、`RTS`/`CTS`/`DTR`/`DSR`/`DCD`/`BRK` 指示灯及阻塞原因；支持可选严格波特率仿真限速（10 bit/字节令牌桶），适配 Modbus RTU 等对帧间隔敏感的协议。
+- **多拓扑虚拟路由引擎**：UMDF 2.0 驱动通用路由层支持 `Pair`（`1↔1`）、`Loopback`（单端口自环）、`Split`（`1→N` 分流广播）、`Join`（`N→1` 多路汇聚）和 `Bundle`（`N↔N` 全互联总线），单通道最高支持 16 个成员端口。
+- **物理硬件串口桥接**：内置用户态异步桥接引擎（`HardwarePortBridgeService`），支持 `Split` 将 1 个物理串口共享给多个上位机软件，以及 `Join` 将多个物理串口汇聚至 1 个虚拟串口，并自动同步波特率与帧格式。
 
 ---
 
@@ -68,8 +71,8 @@ VSerial 针对这些问题进行了重新设计：底层改用微软推荐的 **
 
 从 [Releases](https://github.com/sastar/VSerial/releases) 页面下载发布产物：
 
-- **安装程序** (`VSerial-Setup-v2.1.0-x64.exe`)：自动预安装驱动、桌面端并配置系统环境变量 `PATH`。
-- **绿色便携版** (`VSerial-v2.1.0-Portable-x64.zip`)：解压即用的免安装独立包（需已安装 .NET 8.0 Desktop Runtime）。
+- **安装程序** (`VSerial-Setup-v2.3.1-x64.exe`)：自动预安装驱动、桌面端并配置系统环境变量 `PATH`。
+- **绿色便携版** (`VSerial-v2.3.1-Portable-x64.zip`)：解压即用的免安装独立包（需已安装 .NET 8.0 Desktop Runtime）。
 
 ---
 
@@ -87,8 +90,13 @@ vserial.exe driver uninstall
 
 ### 创建虚拟串口对
 ```cmd
-# 标准命令
+# 标准命令（可附加 --emulate-baud 开启严格波特率限速）
 vserial.exe pair add --id 1 --portA COM10 --portB COM11
+vserial.exe pair add --id 2 --portA COM12 --portB COM13 --emulate-baud
+
+# 启用 / 禁用已有串口对（无需删除重建）
+vserial.exe pair enable --id 1
+vserial.exe pair disable --id 1
 
 # 快捷命令（自动分配 Pair ID）
 vserial.exe create COM10 COM11
@@ -114,12 +122,42 @@ vserial.exe pair remove --all
 vserial.exe delete all
 ```
 
+### 多拓扑通道与物理串口桥接
+```cmd
+# 单端口自环
+vserial.exe loopback COM30
+
+# 1->N 分流广播（附加 --physical 接入真实物理串口）
+vserial.exe split COM40 COM41 COM42
+vserial.exe split COM3 COM10 COM11 --physical
+
+# N->1 多路汇聚（附加 --physical 汇聚多个物理串口）
+vserial.exe join COM50 COM51 --to COM52
+vserial.exe join COM3 COM4 --to COM10 --physical
+
+# N<->N 全互联总线
+vserial.exe bundle COM60 COM61 COM62
+
+# 前台运行物理串口桥接守护
+vserial.exe bridge --id 2
+```
+
+### 实时监控与配置导入导出
+```cmd
+# 实时刷新端口打开状态、速率与控制线电平（500ms）
+vserial.exe monitor COM10
+
+# 导出 / 导入虚拟串口对配置方案（JSON）
+vserial.exe export pairs.json
+vserial.exe import pairs.json
+```
+
 ---
 
 ## 自动化测试
 
 ### .NET 单元测试
-运行 `VSerial.Core`（71 项）与 `VSerial.UI` ViewModel（18 项）单元测试：
+运行 `VSerial.Core`（94 项）与 `VSerial.UI` ViewModel（36 项）单元测试：
 
 ```powershell
 dotnet test tests\VSerial.Core.Tests\VSerial.Core.Tests.csproj
@@ -140,10 +178,16 @@ python tests/test_serial_pair.py --portA COM10 --portB COM11
 - RTS/CTS 与 DTR/DSR 控制线状态切换验证
 - 硬件（RTS/CTS）与软件（XON/XOFF）流控阻塞与恢复验证
 - 256 KB 超缓冲写背压零丢包、双端 `rtscts` 自动就绪及 `BREAK` 暂停 / `CE_BREAK` 上报验证
+- `\\.\COMx\monitor` 无侵入并发监控查询及 9600 bps 严格波特率限速耗时校验
 
 GUI/Qt 兼容性与串口独占保护可通过以下命令验证：
 ```bash
 python tests/test_gui_compatibility.py COM10
+```
+
+吞吐量与往返延迟基准压测可通过以下命令运行：
+```bash
+python tests/benchmark_vserial.py --portA COM10 --portB COM11
 ```
 
 ---

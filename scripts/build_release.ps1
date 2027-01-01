@@ -29,7 +29,7 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     }
 }
 if ([string]::IsNullOrWhiteSpace($Version)) {
-    $Version = "2.1.0"
+    $Version = "2.3.1"
 }
 
 # Locate dotnet
@@ -155,6 +155,31 @@ $UiPublishArgs = @(
 & dotnet @UiPublishArgs
 if ($LASTEXITCODE -ne 0) {
     throw "VSerial.UI publish failed."
+}
+
+# 3b. Publish background hardware bridge Windows service
+Write-Host "Publishing BridgeService..."
+$BridgeProj = Join-Path $RootDir "src\Service\VSerial.BridgeService\VSerial.BridgeService.csproj"
+$BridgePublishArgs = @(
+    "publish", $BridgeProj,
+    "-c", $Configuration,
+    "-r", "win-x64",
+    "--self-contained", "false",
+    "-p:PublishSingleFile=true",
+    "-p:DebugType=none",
+    "-p:DebugSymbols=false",
+    "-o", $StagingDir
+)
+
+& dotnet @BridgePublishArgs
+if ($LASTEXITCODE -ne 0) {
+    throw "VSerial.BridgeService publish failed."
+}
+
+# Clean any stray service json/dll if generated alongside single-file host
+$BridgeAppSettings = Join-Path $StagingDir "appsettings.json"
+if (Test-Path $BridgeAppSettings) {
+    Remove-Item $BridgeAppSettings -Force
 }
 
 # Stage driver files

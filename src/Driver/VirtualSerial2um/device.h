@@ -19,7 +19,9 @@ Environment:
 
 #pragma once
 
-#define SYMBOLIC_LINK_NAME_LENGTH   32
+#include "ringbuffer.h"
+
+#define SYMBOLIC_LINK_NAME_LENGTH   64
 #define SYMBOLIC_LINK_NAME_PREFIX   L"\\DosDevices\\Global\\"
 #define REG_PATH_DEVICEMAP          L"HARDWARE\\DEVICEMAP"
 #define SERIAL_DEVICE_MAP           L"SERIALCOMM"
@@ -46,10 +48,18 @@ typedef struct _DEVICE_CONTEXT
 
     PWSTR           PdoName;
 
-    // 成对虚拟串口配置与通道引用
+    // 成对/多端口虚拟串口配置与通道引用
     ULONG                   PairId;
     ULONG                   PairRole;
+    ULONG                   ChannelType;
     struct _SERIAL_PAIR_CHANNEL *PairChannel;
+
+    // 独立接收环形缓冲区（支持 Pair / Loopback / Split / Join / Bundle）
+    RING_BUFFER             RxBuffer;
+    PBYTE                   RxRawBuffer;
+
+    // 综合流控计算后的实际生效控制线输出 (MCR)
+    ULONG                   EffectiveModemControl;
 
     // I/O 队列与事件同步
     WDFQUEUE                ReadQueue;
@@ -68,6 +78,16 @@ typedef struct _DEVICE_CONTEXT
     BOOLEAN                 AutoDtrDeasserted;
     BOOLEAN                 AutoXoffSent;
 
+    // 实时流量统计（供监控面板与 IOCTL_SERIAL_GET_STATS 查询）
+    ULONGLONG               RxBytesTotal;
+    ULONGLONG               TxBytesTotal;
+
+    // 波特率仿真限速控制（令牌桶）
+    BOOLEAN                 EmulateBaudRate;
+    WDFTIMER                BaudPaceTimer;
+    ULONGLONG               LastPaceTickMs;
+    ULONGLONG               TxBitBudget;
+
     // 串口通信错误标志（供 ClearCommError / GET_COMMSTATUS 读后清零）
     ULONG                   CommErrors;
 
@@ -80,6 +100,14 @@ typedef struct _DEVICE_CONTEXT
     SERIAL_CHARS            SpecialChars;
 
 } DEVICE_CONTEXT, *PDEVICE_CONTEXT;
+
+// 文件对象级上下文，区分只读监控句柄与正常独占串口句柄
+typedef struct _FILE_CONTEXT
+{
+    BOOLEAN                 IsMonitor;
+} FILE_CONTEXT, *PFILE_CONTEXT;
+
+WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(FILE_CONTEXT, GetFileContext);
 
 // 请求级上下文，用于记录分片写请求的累计写入字节数
 typedef struct _REQUEST_CONTEXT

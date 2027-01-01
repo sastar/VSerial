@@ -334,6 +334,32 @@ typedef struct _SERIALPERF_STATS {
     ULONG ParityErrorCount;
 } SERIALPERF_STATS, *PSERIALPERF_STATS;
 
+//
+// VSerial 自定义无侵入监控与波特率仿真控制 IOCTL
+//
+#define IOCTL_VSERIAL_GET_PORT_METRICS  CTL_CODE(FILE_DEVICE_SERIAL_PORT, 0x801, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define IOCTL_VSERIAL_SET_EMULATE_BAUD  CTL_CODE(FILE_DEVICE_SERIAL_PORT, 0x802, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
+typedef struct _VSERIAL_PORT_METRICS {
+    ULONG     StructSize;        // 结构体大小 sizeof(VSERIAL_PORT_METRICS)
+    ULONG     IsOpen;            // 1=已被串口应用打开, 0=空闲
+    ULONG     BaudRate;          // 当前波特率
+    ULONG     ModemControl;      // 有效 RTS/DTR 掩码 (SERIAL_MCR_*)
+    ULONG     ModemStatus;       // CTS/DSR/DCD (SERIAL_*_STATE)
+    ULONG     HoldReasons;       // SERIAL_TX_WAITING_*
+    ULONG     RxQueueUsed;       // 接收缓冲已用字节数
+    ULONG     PendingWrites;     // 写队列挂起请求数
+    ULONG     EmulateBaudRate;   // 1=开启严格波特率限速
+    ULONG     IsBreakOn;         // 1=处于 Break 状态
+    UCHAR     WordLength;        // 数据位 5/6/7/8
+    UCHAR     Parity;            // 校验位 0..4
+    UCHAR     StopBits;          // 停止位 0/1/2
+    UCHAR     Reserved;
+    ULONG     Reserved2;
+    ULONGLONG RxBytesTotal;      // 累计接收字节数
+    ULONGLONG TxBytesTotal;      // 累计发送字节数
+} VSERIAL_PORT_METRICS, *PVSERIAL_PORT_METRICS;
+
 #endif  // #ifdef _KERNEL_MODE, #include <ntddser.h>
 
 //

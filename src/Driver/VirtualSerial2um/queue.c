@@ -48,6 +48,124 @@ EvtReadTimeoutTimer(
     }
 }
 
+static
+BOOLEAN
+IsMonitorRequest(
+    _In_  WDFREQUEST Request
+    )
+{
+    WDFFILEOBJECT fileObject = WdfRequestGetFileObject(Request);
+    if (fileObject == NULL) {
+        return FALSE;
+    }
+    return GetFileContext(fileObject)->IsMonitor;
+}
+
+static
+VOID
+FillPortMetricsLocked(
+    _In_  PDEVICE_CONTEXT       DeviceContext,
+    _Out_ PVSERIAL_PORT_METRICS Metrics
+    )
+{
+    PRING_BUFFER rxBuffer = NULL;
+    size_t rxUsed = 0;
+    ULONG pendingWrites = 0;
+    ULONG lineControlSnapshot;
+    ULONG rtsMode;
+    ULONG dtrMode;
+    ULONG modemControl = 0;
+
+    RtlZeroMemory(Metrics, sizeof(*Metrics));
+    Metrics->StructSize = sizeof(*Metrics);
+    Metrics->IsOpen = (InterlockedCompareExchange(&DeviceContext->IsOpen, 0, 0) != 0) ? 1 : 0;
+    Metrics->BaudRate = DeviceContext->BaudRate;
+    Metrics->EmulateBaudRate = DeviceContext->EmulateBaudRate ? 1 : 0;
+
+    lineControlSnapshot = ReadNoFence((LONG *)&DeviceContext->LineControlRegister);
+    Metrics->IsBreakOn = (lineControlSnapshot & SERIAL_LCR_BREAK) ? 1 : 0;
+
+    // 解析数据位
+    switch (lineControlSnapshot & SERIAL_DATA_MASK) {
+    case SERIAL_5_DATA: Metrics->WordLength = 5; break;
+    case SERIAL_6_DATA: Metrics->WordLength = 6; break;
+    case SERIAL_7_DATA: Metrics->WordLength = 7; break;
+    default:            Metrics->WordLength = 8; break;
+    }
+
+    // 解析校验位
+    switch (lineControlSnapshot & SERIAL_PARITY_MASK) {
+    case SERIAL_ODD_PARITY:   Metrics->Parity = ODD_PARITY; break;
+    case SERIAL_EVEN_PARITY:  Metrics->Parity = EVEN_PARITY; break;
+    case SERIAL_MARK_PARITY:  Metrics->Parity = MARK_PARITY; break;
+    case SERIAL_SPACE_PARITY: Metrics->Parity = SPACE_PARITY; break;
+    default:                  Metrics->Parity = NO_PARITY; break;
+    }
+
+    // 解析停止位
+    if (lineControlSnapshot & SERIAL_2_STOP) {
+        Metrics->StopBits = (Metrics->WordLength == 5) ? STOP_BITS_1_5 : STOP_BITS_2;
+    } else {
+        Metrics->StopBits = STOP_BIT_1;
+    }
+
+    // 计算有效控制线输出电平
+    rtsMode = DeviceContext->HandFlow.FlowReplace & SERIAL_RTS_MASK;
+    dtrMode = DeviceContext->HandFlow.ControlHandShake & SERIAL_DTR_MASK;
+    if ((rtsMode == SERIAL_RTS_HANDSHAKE && !DeviceContext->AutoRtsDeasserted) ||
+        (rtsMode != SERIAL_RTS_HANDSHAKE && (DeviceContext->ModemControlRegister & SERIAL_MCR_RTS) && !DeviceContext->AutoRtsDeasserted)) {
+        modemControl |= SERIAL_MCR_RTS;
+    }
+    if ((dtrMode == SERIAL_DTR_HANDSHAKE && !DeviceContext->AutoDtrDeasserted) ||
+        (dtrMode != SERIAL_DTR_HANDSHAKE && (DeviceContext->ModemControlRegister & SERIAL_MCR_DTR) && !DeviceContext->AutoDtrDeasserted)) {
+        modemControl |= SERIAL_MCR_DTR;
+    }
+
+    Metrics->ModemControl = modemControl;
+    Metrics->ModemStatus = DeviceContext->ModemStatus;
+    Metrics->HoldReasons = QueueGetTxHoldReasonsLocked(DeviceContext);
+    Metrics->RxBytesTotal = (ULONGLONG)InterlockedCompareExchange64((volatile LONG64 *)&DeviceContext->RxBytesTotal, 0, 0);
+    Metrics->TxBytesTotal = (ULONGLONG)InterlockedCompareExchange64((volatile LONG64 *)&DeviceContext->TxBytesTotal, 0, 0);
+
+    if (DeviceContext->PairChannel != NULL) {
+        rxBuffer = PairChannel_GetRxBuffer(DeviceContext);
+        if (rxBuffer != NULL) {
+            RingBufferGetAvailableData(rxBuffer, &rxUsed);
+        }
+    }
+    Metrics->RxQueueUsed = (ULONG)rxUsed;
+
+    if (DeviceContext->WriteQueue != NULL) {
+        WdfIoQueueGetState(DeviceContext->WriteQueue, &pendingWrites, NULL);
+    }
+    Metrics->PendingWrites = pendingWrites;
+}
+
+VOID
+EvtBaudPaceTimer(
+    _In_  WDFTIMER   Timer
+    )
+{
+    WDFDEVICE            device = (WDFDEVICE)WdfTimerGetParentObject(Timer);
+    PDEVICE_CONTEXT      deviceContext = GetDeviceContext(device);
+    PSERIAL_PAIR_CHANNEL channel = deviceContext->PairChannel;
+    ULONG                queueRequests = 0;
+
+    if (channel != NULL) {
+        PairChannel_Lock(channel);
+        QueueResumePendingWritesLocked(deviceContext);
+        if (deviceContext->WriteQueue != NULL) {
+            WdfIoQueueGetState(deviceContext->WriteQueue, &queueRequests, NULL);
+        }
+        PairChannel_Unlock(channel);
+    }
+
+    // 若写队列已空或已关闭限速，停止周期定时器避免空转
+    if (queueRequests == 0 || !deviceContext->EmulateBaudRate) {
+        WdfTimerStop(Timer, FALSE);
+    }
+}
+
 VOID
 EvtWriteTimeoutTimer(
     _In_  WDFTIMER   Timer
@@ -120,7 +238,6 @@ QueueUpdateRxAutoFlowControlLocked(
     )
 {
     PSERIAL_PAIR_CHANNEL channel;
-    PDEVICE_CONTEXT peerDevice;
     PRING_BUFFER rxBuffer;
     size_t freeSpace = 0;
     size_t usedData = 0;
@@ -130,6 +247,8 @@ QueueUpdateRxAutoFlowControlLocked(
     BOOLEAN rtsHandshake;
     BOOLEAN dtrHandshake;
     BOOLEAN autoReceive;
+    ULONG i;
+    ULONG j;
 
     if (ReceiverDevice == NULL || ReceiverDevice->PairChannel == NULL) {
         return;
@@ -140,8 +259,6 @@ QueueUpdateRxAutoFlowControlLocked(
     if (rxBuffer == NULL) {
         return;
     }
-
-    peerDevice = (ReceiverDevice->PairRole == PAIR_ROLE_A) ? channel->DeviceB : channel->DeviceA;
 
     RingBufferGetAvailableSpace(rxBuffer, &freeSpace);
     RingBufferGetAvailableData(rxBuffer, &usedData);
@@ -176,8 +293,16 @@ QueueUpdateRxAutoFlowControlLocked(
     }
     if (!autoReceive && ReceiverDevice->AutoXoffSent) {
         ReceiverDevice->AutoXoffSent = FALSE;
-        if (peerDevice != NULL) {
-            peerDevice->TxHeldByXoff = FALSE;
+        for (i = 0; i < channel->MemberCount; i++) {
+            PDEVICE_CONTEXT src = channel->Members[i];
+            PDEVICE_CONTEXT srcTargets[MAX_CHANNEL_MEMBERS];
+            ULONG srcTargetCount = PairChannel_GetTargetsLocked(src, srcTargets, MAX_CHANNEL_MEMBERS);
+            for (j = 0; j < srcTargetCount; j++) {
+                if (srcTargets[j] == ReceiverDevice) {
+                    src->TxHeldByXoff = FALSE;
+                    break;
+                }
+            }
         }
     }
 
@@ -192,8 +317,18 @@ QueueUpdateRxAutoFlowControlLocked(
         }
         if (autoReceive && !ReceiverDevice->AutoXoffSent) {
             ReceiverDevice->AutoXoffSent = TRUE;
-            if (peerDevice != NULL && (peerDevice->HandFlow.FlowReplace & SERIAL_AUTO_TRANSMIT)) {
-                peerDevice->TxHeldByXoff = TRUE;
+            for (i = 0; i < channel->MemberCount; i++) {
+                PDEVICE_CONTEXT src = channel->Members[i];
+                if ((src->HandFlow.FlowReplace & SERIAL_AUTO_TRANSMIT) != 0) {
+                    PDEVICE_CONTEXT srcTargets[MAX_CHANNEL_MEMBERS];
+                    ULONG srcTargetCount = PairChannel_GetTargetsLocked(src, srcTargets, MAX_CHANNEL_MEMBERS);
+                    for (j = 0; j < srcTargetCount; j++) {
+                        if (srcTargets[j] == ReceiverDevice) {
+                            src->TxHeldByXoff = TRUE;
+                            break;
+                        }
+                    }
+                }
             }
         }
     } else if (usedData <= xonLimit) {
@@ -207,8 +342,16 @@ QueueUpdateRxAutoFlowControlLocked(
         }
         if (ReceiverDevice->AutoXoffSent) {
             ReceiverDevice->AutoXoffSent = FALSE;
-            if (peerDevice != NULL) {
-                peerDevice->TxHeldByXoff = FALSE;
+            for (i = 0; i < channel->MemberCount; i++) {
+                PDEVICE_CONTEXT src = channel->Members[i];
+                PDEVICE_CONTEXT srcTargets[MAX_CHANNEL_MEMBERS];
+                ULONG srcTargetCount = PairChannel_GetTargetsLocked(src, srcTargets, MAX_CHANNEL_MEMBERS);
+                for (j = 0; j < srcTargetCount; j++) {
+                    if (srcTargets[j] == ReceiverDevice) {
+                        src->TxHeldByXoff = FALSE;
+                        break;
+                    }
+                }
             }
         }
     }
@@ -250,6 +393,7 @@ QueueWakePeerReadsLocked(
             size_t bytesCopied = 0;
 
             RingBufferRead(PeerRxBuffer, (BYTE*)pPeerBuf, reqBufSize, &bytesCopied);
+            InterlockedExchangeAdd64((volatile LONG64 *)&PeerDevice->RxBytesTotal, (LONG64)bytesCopied);
             WdfRequestCompleteWithInformation(peerReadRequest, STATUS_SUCCESS, bytesCopied);
 
             // 已唤醒对端读请求，立即停止其超时定时器
@@ -265,6 +409,155 @@ QueueWakePeerReadsLocked(
 }
 
 static
+size_t
+QueueComputeBaudAllowedBytesLocked(
+    _In_  PDEVICE_CONTEXT   SourceDevice,
+    _Out_ BOOLEAN          *HasLimit
+    )
+{
+    ULONGLONG nowMs;
+    ULONGLONG maxBits;
+
+    *HasLimit = FALSE;
+    if (!SourceDevice->EmulateBaudRate || SourceDevice->BaudRate == 0) {
+        return MAXSIZE_T;
+    }
+
+    *HasLimit = TRUE;
+    nowMs = GetTickCount64();
+    maxBits = ((ULONGLONG)SourceDevice->BaudRate > 6400ULL)
+        ? (ULONGLONG)SourceDevice->BaudRate
+        : 6400ULL;
+
+    if (SourceDevice->LastPaceTickMs == 0 || nowMs < SourceDevice->LastPaceTickMs) {
+        SourceDevice->LastPaceTickMs = nowMs;
+    } else {
+        ULONGLONG elapsedMs = nowMs - SourceDevice->LastPaceTickMs;
+        if (elapsedMs > 0) {
+            ULONGLONG addBits = ((ULONGLONG)SourceDevice->BaudRate * elapsedMs) / 1000ULL;
+            if (addBits > 0) {
+                SourceDevice->LastPaceTickMs = nowMs;
+                if (SourceDevice->TxBitBudget + addBits > maxBits) {
+                    SourceDevice->TxBitBudget = maxBits;
+                } else {
+                    SourceDevice->TxBitBudget += addBits;
+                }
+            }
+        }
+    }
+
+    return (size_t)(SourceDevice->TxBitBudget / 10ULL);
+}
+
+static
+VOID
+QueueConsumeBaudBudgetLocked(
+    _In_ PDEVICE_CONTEXT    SourceDevice,
+    _In_ size_t             BytesSent
+    )
+{
+    if (SourceDevice->EmulateBaudRate && SourceDevice->BaudRate > 0 && BytesSent > 0) {
+        ULONGLONG costBits = (ULONGLONG)BytesSent * 10ULL;
+        if (costBits >= SourceDevice->TxBitBudget) {
+            SourceDevice->TxBitBudget = 0;
+        } else {
+            SourceDevice->TxBitBudget -= costBits;
+        }
+    }
+}
+
+static
+VOID
+QueueWriteBytesToSingleTargetLocked(
+    _In_  PDEVICE_CONTEXT   TargetDevice,
+    _In_  PUCHAR            Data,
+    _In_  size_t            DataLength,
+    _In_  BOOLEAN           AllowPartial,
+    _Out_ size_t           *BytesConsumed
+    )
+{
+    PRING_BUFFER rxBuffer = PairChannel_GetRxBuffer(TargetDevice);
+    size_t availableSpace = 0;
+    size_t consumed = 0;
+    BOOLEAN scanXonXoff;
+    UCHAR xonChar = 0;
+    UCHAR xoffChar = 0;
+
+    *BytesConsumed = 0;
+    if (rxBuffer == NULL || Data == NULL || DataLength == 0) {
+        return;
+    }
+
+    RingBufferGetAvailableSpace(rxBuffer, &availableSpace);
+    scanXonXoff = ((TargetDevice->HandFlow.FlowReplace & SERIAL_AUTO_TRANSMIT) != 0);
+    if (scanXonXoff) {
+        xonChar = TargetDevice->SpecialChars.XonChar;
+        xoffChar = TargetDevice->SpecialChars.XoffChar;
+    }
+
+    if (scanXonXoff) {
+        UCHAR chunkBuf[256];
+        size_t chunkLen = 0;
+        size_t effectiveSpace = availableSpace;
+
+        while (consumed < DataLength) {
+            UCHAR ch = Data[consumed];
+
+            if (xoffChar != 0 && ch == xoffChar) {
+                if (chunkLen > 0) {
+                    RingBufferWrite(rxBuffer, chunkBuf, chunkLen);
+                    effectiveSpace -= chunkLen;
+                    chunkLen = 0;
+                }
+                TargetDevice->TxHeldByXoff = TRUE;
+                consumed++;
+                continue;
+            }
+            if (xonChar != 0 && ch == xonChar) {
+                if (chunkLen > 0) {
+                    RingBufferWrite(rxBuffer, chunkBuf, chunkLen);
+                    effectiveSpace -= chunkLen;
+                    chunkLen = 0;
+                }
+                TargetDevice->TxHeldByXoff = FALSE;
+                consumed++;
+                continue;
+            }
+
+            if (effectiveSpace == 0) {
+                if (AllowPartial) {
+                    break;
+                }
+                // 广播模式下目标缓冲满时不阻塞其他目标，丢弃无法写入的剩余字节
+                consumed = DataLength;
+                break;
+            }
+
+            chunkBuf[chunkLen++] = ch;
+            consumed++;
+
+            if (chunkLen == sizeof(chunkBuf) || chunkLen == effectiveSpace) {
+                RingBufferWrite(rxBuffer, chunkBuf, chunkLen);
+                effectiveSpace -= chunkLen;
+                chunkLen = 0;
+            }
+        }
+
+        if (chunkLen > 0) {
+            RingBufferWrite(rxBuffer, chunkBuf, chunkLen);
+        }
+    } else {
+        size_t toWrite = (availableSpace < DataLength) ? availableSpace : DataLength;
+        if (toWrite > 0) {
+            RingBufferWrite(rxBuffer, Data, toWrite);
+        }
+        consumed = AllowPartial ? toWrite : DataLength;
+    }
+
+    *BytesConsumed = consumed;
+}
+
+static
 VOID
 QueuePushBytesToPeerLocked(
     _In_  PDEVICE_CONTEXT   SourceDevice,
@@ -274,120 +567,179 @@ QueuePushBytesToPeerLocked(
     )
 {
     PSERIAL_PAIR_CHANNEL channel = SourceDevice->PairChannel;
-    PRING_BUFFER txBuffer;
-    PDEVICE_CONTEXT peerDevice;
+    PDEVICE_CONTEXT targets[MAX_CHANNEL_MEMBERS];
+    ULONG targetCount;
     size_t consumed = 0;
-    BOOLEAN scanPeerXonXoff;
-    UCHAR xonChar = 0;
-    UCHAR xoffChar = 0;
 
     *BytesConsumed = 0;
     if (channel == NULL || Data == NULL || DataLength == 0) {
         return;
     }
 
-    txBuffer = PairChannel_GetTxBuffer(SourceDevice);
-    if (txBuffer == NULL) {
+    targetCount = PairChannel_GetTargetsLocked(SourceDevice, targets, MAX_CHANNEL_MEMBERS);
+
+    // 0 个目标端（例如尚无副端上线）：按波特率配额或直接消费，避免写请求永久挂死
+    if (targetCount == 0) {
+        BOOLEAN hasBaudLimit = FALSE;
+        size_t allowed = QueueComputeBaudAllowedBytesLocked(SourceDevice, &hasBaudLimit);
+        size_t toConsume = DataLength;
+
+        if (hasBaudLimit) {
+            if (allowed == 0) {
+                if (SourceDevice->BaudPaceTimer != NULL) {
+                    WdfTimerStart(SourceDevice->BaudPaceTimer, WDF_REL_TIMEOUT_IN_MS(10));
+                }
+                *BytesConsumed = 0;
+                return;
+            }
+            if (toConsume > allowed) {
+                toConsume = allowed;
+            }
+        }
+
+        InterlockedExchangeAdd64((volatile LONG64 *)&SourceDevice->TxBytesTotal, (LONG64)toConsume);
+        QueueConsumeBaudBudgetLocked(SourceDevice, toConsume);
+        if (hasBaudLimit && toConsume < DataLength && SourceDevice->TxBitBudget < 10ULL && SourceDevice->BaudPaceTimer != NULL) {
+            WdfTimerStart(SourceDevice->BaudPaceTimer, WDF_REL_TIMEOUT_IN_MS(10));
+        }
+        *BytesConsumed = toConsume;
         return;
     }
 
-    peerDevice = (SourceDevice->PairRole == PAIR_ROLE_A) ? channel->DeviceB : channel->DeviceA;
-    scanPeerXonXoff = (peerDevice != NULL && (peerDevice->HandFlow.FlowReplace & SERIAL_AUTO_TRANSMIT));
-    if (scanPeerXonXoff) {
-        xonChar = peerDevice->SpecialChars.XonChar;
-        xoffChar = peerDevice->SpecialChars.XoffChar;
-    }
+    // 单目标模式（Pair / Loopback / Split副->主 / Join源->主）：完整保留 128KB 背压、XON/XOFF 与令牌桶限速
+    if (targetCount == 1) {
+        PDEVICE_CONTEXT peerDevice = targets[0];
+        PRING_BUFFER peerRxBuffer = PairChannel_GetRxBuffer(peerDevice);
 
-    while (consumed < DataLength) {
-        size_t availableSpace = 0;
-        size_t wroteAny = 0;
+        if (peerRxBuffer == NULL) {
+            *BytesConsumed = 0;
+            return;
+        }
 
-        RingBufferGetAvailableSpace(txBuffer, &availableSpace);
-
-        if (scanPeerXonXoff) {
-            UCHAR chunkBuf[256];
-            size_t chunkLen = 0;
-
-            while (consumed < DataLength) {
-                UCHAR ch = Data[consumed];
-
-                // 识别对端配置的软件流控字符（仅在非 0 时拦截）
-                if (xoffChar != 0 && ch == xoffChar) {
-                    if (chunkLen > 0) {
-                        RingBufferWrite(txBuffer, chunkBuf, chunkLen);
-                        wroteAny += chunkLen;
-                        availableSpace -= chunkLen;
-                        chunkLen = 0;
-                    }
-                    peerDevice->TxHeldByXoff = TRUE;
-                    consumed++;
-                    continue;
-                }
-                if (xonChar != 0 && ch == xonChar) {
-                    if (chunkLen > 0) {
-                        RingBufferWrite(txBuffer, chunkBuf, chunkLen);
-                        wroteAny += chunkLen;
-                        availableSpace -= chunkLen;
-                        chunkLen = 0;
-                    }
-                    peerDevice->TxHeldByXoff = FALSE;
-                    consumed++;
-                    continue;
-                }
-
-                if (availableSpace == 0) {
-                    break;
-                }
-
-                chunkBuf[chunkLen++] = ch;
-                consumed++;
-
-                if (chunkLen == sizeof(chunkBuf) || chunkLen == availableSpace) {
-                    RingBufferWrite(txBuffer, chunkBuf, chunkLen);
-                    wroteAny += chunkLen;
-                    availableSpace -= chunkLen;
-                    chunkLen = 0;
-                }
-            }
-
-            if (chunkLen > 0) {
-                RingBufferWrite(txBuffer, chunkBuf, chunkLen);
-                wroteAny += chunkLen;
-            }
-        } else {
+        while (consumed < DataLength) {
+            size_t availableSpace = 0;
             size_t remaining = DataLength - consumed;
-            size_t toWrite = (availableSpace < remaining) ? availableSpace : remaining;
-            if (toWrite > 0) {
-                RingBufferWrite(txBuffer, Data + consumed, toWrite);
-                consumed += toWrite;
-                wroteAny = toWrite;
-            }
-        }
-
-        if (wroteAny == 0) {
-            // 未写入任何普通数据，说明环形缓冲已满（若前面只消费了 XON/XOFF，则退出等待）
-            break;
-        }
-
-        if (peerDevice != NULL) {
+            size_t chunkLimit = remaining;
+            size_t chunkConsumed = 0;
             size_t spaceBeforeWake = 0;
             size_t spaceAfterWake = 0;
+            BOOLEAN hasBaudLimit = FALSE;
+            size_t allowed = 0;
 
-            RingBufferGetAvailableSpace(txBuffer, &spaceBeforeWake);
-            QueueWakePeerReadsLocked(peerDevice, txBuffer);
-            RingBufferGetAvailableSpace(txBuffer, &spaceAfterWake);
+            RingBufferGetAvailableSpace(peerRxBuffer, &availableSpace);
+            if (chunkLimit > availableSpace) {
+                chunkLimit = availableSpace;
+            }
 
-            // 若还有剩余字节且对端挂起的读请求腾出了空间，继续循环写入
+            allowed = QueueComputeBaudAllowedBytesLocked(SourceDevice, &hasBaudLimit);
+            if (hasBaudLimit) {
+                if (allowed == 0) {
+                    if (SourceDevice->BaudPaceTimer != NULL) {
+                        WdfTimerStart(SourceDevice->BaudPaceTimer, WDF_REL_TIMEOUT_IN_MS(10));
+                    }
+                    break;
+                }
+                if (chunkLimit > allowed) {
+                    chunkLimit = allowed;
+                }
+            }
+
+            // 注意：即使 chunkLimit == 0，若存在 XON/XOFF 扫描也允许消费控制字符
+            if (chunkLimit == 0 && !(peerDevice->HandFlow.FlowReplace & SERIAL_AUTO_TRANSMIT)) {
+                break;
+            }
+
+            QueueWriteBytesToSingleTargetLocked(
+                peerDevice,
+                Data + consumed,
+                (chunkLimit > 0) ? chunkLimit : remaining,
+                TRUE,
+                &chunkConsumed);
+
+            if (chunkConsumed == 0) {
+                break;
+            }
+
+            consumed += chunkConsumed;
+            InterlockedExchangeAdd64((volatile LONG64 *)&SourceDevice->TxBytesTotal, (LONG64)chunkConsumed);
+            QueueConsumeBaudBudgetLocked(SourceDevice, chunkConsumed);
+
+            RingBufferGetAvailableSpace(peerRxBuffer, &spaceBeforeWake);
+            QueueWakePeerReadsLocked(peerDevice, peerRxBuffer);
+            RingBufferGetAvailableSpace(peerRxBuffer, &spaceAfterWake);
+
+            if (hasBaudLimit && consumed < DataLength && SourceDevice->TxBitBudget < 10ULL) {
+                if (SourceDevice->BaudPaceTimer != NULL) {
+                    WdfTimerStart(SourceDevice->BaudPaceTimer, WDF_REL_TIMEOUT_IN_MS(10));
+                }
+                break;
+            }
+
             if (consumed < DataLength && spaceAfterWake == 0 && spaceAfterWake == spaceBeforeWake) {
                 break;
             }
-        } else {
-            break;
         }
+
+        QueueUpdateRxAutoFlowControlLocked(peerDevice);
+        *BytesConsumed = consumed;
+        return;
     }
 
-    if (peerDevice != NULL) {
-        QueueUpdateRxAutoFlowControlLocked(peerDevice);
+    // 多目标广播模式（Split主->多副 / Join主->多源 / Bundle全互联）
+    // 跳过未打开的副端，避免单端未打开或慢读者阻塞整条广播链路
+    while (consumed < DataLength) {
+        size_t chunkLen = DataLength - consumed;
+        BOOLEAN hasBaudLimit = FALSE;
+        size_t allowed = QueueComputeBaudAllowedBytesLocked(SourceDevice, &hasBaudLimit);
+        ULONG i;
+
+        if (hasBaudLimit) {
+            if (allowed == 0) {
+                if (SourceDevice->BaudPaceTimer != NULL) {
+                    WdfTimerStart(SourceDevice->BaudPaceTimer, WDF_REL_TIMEOUT_IN_MS(10));
+                }
+                break;
+            }
+            if (chunkLen > allowed) {
+                chunkLen = allowed;
+            }
+        }
+
+        for (i = 0; i < targetCount; i++) {
+            PDEVICE_CONTEXT target = targets[i];
+            PRING_BUFFER targetRxBuffer;
+            size_t dummyConsumed = 0;
+
+            if (ReadNoFence(&target->IsOpen) == 0) {
+                continue;
+            }
+
+            targetRxBuffer = PairChannel_GetRxBuffer(target);
+            if (targetRxBuffer == NULL) {
+                continue;
+            }
+
+            QueueWriteBytesToSingleTargetLocked(
+                target,
+                Data + consumed,
+                chunkLen,
+                FALSE,
+                &dummyConsumed);
+
+            QueueWakePeerReadsLocked(target, targetRxBuffer);
+            QueueUpdateRxAutoFlowControlLocked(target);
+        }
+
+        consumed += chunkLen;
+        InterlockedExchangeAdd64((volatile LONG64 *)&SourceDevice->TxBytesTotal, (LONG64)chunkLen);
+        QueueConsumeBaudBudgetLocked(SourceDevice, chunkLen);
+
+        if (hasBaudLimit && consumed < DataLength && SourceDevice->TxBitBudget < 10ULL) {
+            if (SourceDevice->BaudPaceTimer != NULL) {
+                WdfTimerStart(SourceDevice->BaudPaceTimer, WDF_REL_TIMEOUT_IN_MS(10));
+            }
+            break;
+        }
     }
 
     *BytesConsumed = consumed;
@@ -400,15 +752,9 @@ QueueDrainDeviceWritesLocked(
     )
 {
     PSERIAL_PAIR_CHANNEL channel = SourceDevice->PairChannel;
-    PRING_BUFFER txBuffer;
     BOOLEAN didProgress = FALSE;
 
     if (channel == NULL || SourceDevice->WriteQueue == NULL) {
-        return FALSE;
-    }
-
-    txBuffer = PairChannel_GetTxBuffer(SourceDevice);
-    if (txBuffer == NULL) {
         return FALSE;
     }
 
@@ -521,17 +867,17 @@ QueueResumePendingWritesLocked(
 
     channel->ResumingWrites = TRUE;
     for (;;) {
-        BOOLEAN progressA = FALSE;
-        BOOLEAN progressB = FALSE;
+        BOOLEAN anyProgress = FALSE;
+        ULONG i;
 
-        if (channel->DeviceA != NULL) {
-            progressA = QueueDrainDeviceWritesLocked(channel->DeviceA);
-        }
-        if (channel->DeviceB != NULL) {
-            progressB = QueueDrainDeviceWritesLocked(channel->DeviceB);
+        for (i = 0; i < channel->MemberCount; i++) {
+            PDEVICE_CONTEXT member = channel->Members[i];
+            if (member != NULL && QueueDrainDeviceWritesLocked(member)) {
+                anyProgress = TRUE;
+            }
         }
 
-        if (!progressA && !progressB) {
+        if (!anyProgress) {
             break;
         }
     }
@@ -686,6 +1032,23 @@ QueueCreate(
         return status;
     }
 
+    //
+    // 创建波特率仿真令牌桶周期定时器（10ms，按需启停）
+    //
+    WDF_TIMER_CONFIG_INIT_PERIODIC(&timerConfig, EvtBaudPaceTimer, 10);
+    WDF_OBJECT_ATTRIBUTES_INIT(&timerAttributes);
+    timerAttributes.ParentObject = device;
+
+    status = WdfTimerCreate(
+                            &timerConfig,
+                            &timerAttributes,
+                            &DeviceContext->BaudPaceTimer);
+    if (!NT_SUCCESS(status)) {
+        Trace(TRACE_LEVEL_ERROR,
+            "Error: WdfTimerCreate baud pace timer failed 0x%x", status);
+        return status;
+    }
+
     return status;
 }
 
@@ -760,7 +1123,6 @@ EvtIoWrite(
     WDFMEMORY               memory;
     PUCHAR                  writeBuffer;
     PREQUEST_CONTEXT        reqCtx;
-    PDEVICE_CONTEXT         peerDevice;
     ULONG                   queueRequests = 0;
     ULONG                   holdReasons = 0;
     size_t                  consumed = 0;
@@ -769,6 +1131,12 @@ EvtIoWrite(
 
     if (Length == 0) {
         WdfRequestCompleteWithInformation(Request, STATUS_SUCCESS, 0);
+        return;
+    }
+
+    // 监控子路径仅允许只读查询，禁止执行写入
+    if (IsMonitorRequest(Request)) {
+        WdfRequestComplete(Request, STATUS_ACCESS_DENIED);
         return;
     }
 
@@ -813,11 +1181,8 @@ EvtIoWrite(
         QueuePushBytesToPeerLocked(deviceContext, writeBuffer, Length, &consumed);
         reqCtx->BytesWritten = consumed;
 
-        // 若刚刚推送的数据里包含对端 XON，顺便尝试唤醒对端挂起的写请求
-        peerDevice = (deviceContext->PairRole == PAIR_ROLE_A) ? channel->DeviceB : channel->DeviceA;
-        if (peerDevice != NULL) {
-            QueueResumePendingWritesLocked(peerDevice);
-        }
+        // 若刚刚推送的数据里包含对端 XON，统一唤醒通道内挂起的写请求
+        QueueResumePendingWritesLocked(deviceContext);
     }
 
     if (reqCtx->BytesWritten >= Length) {
@@ -864,6 +1229,12 @@ EvtIoRead(
 
     if (Length == 0) {
         WdfRequestCompleteWithInformation(Request, STATUS_SUCCESS, 0);
+        return;
+    }
+
+    // 监控子路径仅允许只读查询，禁止执行读取
+    if (IsMonitorRequest(Request)) {
+        WdfRequestComplete(Request, STATUS_ACCESS_DENIED);
         return;
     }
 
@@ -924,16 +1295,11 @@ EvtIoRead(
     }
 
     if (availableData > 0 && rxBuffer != NULL) {
-        PDEVICE_CONTEXT peerDevice;
-
-        // 缓冲区有数据，立即读取并在释放锁前更新接收水位与唤醒对端背压写请求
+        // 缓冲区有数据，立即读取并在释放锁前更新接收水位与唤醒上游背压写请求
         status = RingBufferRead(rxBuffer, (BYTE*)readBuffer, Length, &bytesCopied);
+        InterlockedExchangeAdd64((volatile LONG64 *)&deviceContext->RxBytesTotal, (LONG64)bytesCopied);
         QueueUpdateRxAutoFlowControlLocked(deviceContext);
-
-        peerDevice = (deviceContext->PairRole == PAIR_ROLE_A) ? channel->DeviceB : channel->DeviceA;
-        if (peerDevice != NULL) {
-            QueueResumePendingWritesLocked(peerDevice);
-        }
+        QueueResumePendingWritesLocked(deviceContext);
 
         PairChannel_Unlock(channel);
 
@@ -979,6 +1345,25 @@ EvtIoDeviceControl(
     PDEVICE_CONTEXT         deviceContext = queueContext->DeviceContext;
     UNREFERENCED_PARAMETER  (OutputBufferLength);
     UNREFERENCED_PARAMETER  (InputBufferLength);
+
+    // 监控子路径句柄仅放行只读指标查询与限速开关控制
+    if (IsMonitorRequest(Request)) {
+        switch (IoControlCode) {
+        case IOCTL_VSERIAL_GET_PORT_METRICS:
+        case IOCTL_VSERIAL_SET_EMULATE_BAUD:
+        case IOCTL_SERIAL_GET_STATS:
+        case IOCTL_SERIAL_CLEAR_STATS:
+        case IOCTL_SERIAL_GET_COMMSTATUS:
+        case IOCTL_SERIAL_GET_MODEMSTATUS:
+        case IOCTL_SERIAL_GET_BAUD_RATE:
+        case IOCTL_SERIAL_GET_LINE_CONTROL:
+        case IOCTL_SERIAL_GET_DTRRTS:
+            break;
+        default:
+            WdfRequestComplete(Request, STATUS_ACCESS_DENIED);
+            return;
+        }
+    }
 
     switch (IoControlCode)
     {
@@ -1202,7 +1587,6 @@ EvtIoDeviceControl(
         status = RequestCopyToBuffer(Request, &purgeMask, sizeof(ULONG));
         if (NT_SUCCESS(status)) {
             if (deviceContext->PairChannel != NULL) {
-                PDEVICE_CONTEXT peerDevice;
                 PairChannel_Lock(deviceContext->PairChannel);
                 if (purgeMask & SERIAL_PURGE_RXCLEAR) {
                     PRING_BUFFER rxBuf = PairChannel_GetRxBuffer(deviceContext);
@@ -1210,17 +1594,16 @@ EvtIoDeviceControl(
                         RingBufferInitialize(rxBuf, rxBuf->Base, rxBuf->Size);
                     }
                     QueueUpdateRxAutoFlowControlLocked(deviceContext);
-                    peerDevice = (deviceContext->PairRole == PAIR_ROLE_A)
-                        ? deviceContext->PairChannel->DeviceB
-                        : deviceContext->PairChannel->DeviceA;
-                    if (peerDevice != NULL) {
-                        QueueResumePendingWritesLocked(peerDevice);
-                    }
+                    QueueResumePendingWritesLocked(deviceContext);
                 }
                 if (purgeMask & SERIAL_PURGE_TXCLEAR) {
-                    PRING_BUFFER txBuf = PairChannel_GetTxBuffer(deviceContext);
-                    if (txBuf != NULL) {
-                        RingBufferInitialize(txBuf, txBuf->Base, txBuf->Size);
+                    PDEVICE_CONTEXT targets[MAX_CHANNEL_MEMBERS];
+                    ULONG targetCount = PairChannel_GetTargetsLocked(deviceContext, targets, MAX_CHANNEL_MEMBERS);
+                    if (targetCount == 1) {
+                        PRING_BUFFER targetRxBuf = PairChannel_GetRxBuffer(targets[0]);
+                        if (targetRxBuf != NULL) {
+                            RingBufferInitialize(targetRxBuf, targetRxBuf->Base, targetRxBuf->Size);
+                        }
                     }
                 }
                 PairChannel_Unlock(deviceContext->PairChannel);
@@ -1346,7 +1729,6 @@ EvtIoDeviceControl(
             ULONG dtrMode = newHandflow.ControlHandShake & SERIAL_DTR_MASK;
 
             if (deviceContext->PairChannel != NULL) {
-                PDEVICE_CONTEXT peerDevice;
                 PairChannel_Lock(deviceContext->PairChannel);
                 deviceContext->HandFlow = newHandflow;
 
@@ -1366,13 +1748,6 @@ EvtIoDeviceControl(
                 QueueUpdateRxAutoFlowControlLocked(deviceContext);
                 PairChannel_UpdateModemLinesLocked(deviceContext);
                 QueueResumePendingWritesLocked(deviceContext);
-
-                peerDevice = (deviceContext->PairRole == PAIR_ROLE_A)
-                    ? deviceContext->PairChannel->DeviceB
-                    : deviceContext->PairChannel->DeviceA;
-                if (peerDevice != NULL) {
-                    QueueResumePendingWritesLocked(peerDevice);
-                }
 
                 PairChannel_Unlock(deviceContext->PairChannel);
             } else {
@@ -1440,11 +1815,60 @@ EvtIoDeviceControl(
     case IOCTL_SERIAL_GET_STATS:
     {
         SERIALPERF_STATS perfStats = {0};
+        perfStats.ReceivedCount = (ULONG)InterlockedCompareExchange64((volatile LONG64 *)&deviceContext->RxBytesTotal, 0, 0);
+        perfStats.TransmittedCount = (ULONG)InterlockedCompareExchange64((volatile LONG64 *)&deviceContext->TxBytesTotal, 0, 0);
         status = RequestCopyFromBuffer(Request, &perfStats, sizeof(perfStats));
         break;
     }
 
     case IOCTL_SERIAL_CLEAR_STATS:
+    {
+        InterlockedExchange64((volatile LONG64 *)&deviceContext->RxBytesTotal, 0);
+        InterlockedExchange64((volatile LONG64 *)&deviceContext->TxBytesTotal, 0);
+        status = STATUS_SUCCESS;
+        break;
+    }
+
+    case IOCTL_VSERIAL_GET_PORT_METRICS:
+    {
+        VSERIAL_PORT_METRICS metrics = {0};
+        if (deviceContext->PairChannel != NULL) {
+            PairChannel_Lock(deviceContext->PairChannel);
+            FillPortMetricsLocked(deviceContext, &metrics);
+            PairChannel_Unlock(deviceContext->PairChannel);
+        } else {
+            FillPortMetricsLocked(deviceContext, &metrics);
+        }
+        status = RequestCopyFromBuffer(Request, &metrics, sizeof(metrics));
+        break;
+    }
+
+    case IOCTL_VSERIAL_SET_EMULATE_BAUD:
+    {
+        ULONG enableFlag = 0;
+        status = RequestCopyToBuffer(Request, &enableFlag, sizeof(enableFlag));
+        if (NT_SUCCESS(status)) {
+            if (deviceContext->PairChannel != NULL) {
+                PairChannel_Lock(deviceContext->PairChannel);
+                deviceContext->EmulateBaudRate = (enableFlag != 0);
+                deviceContext->LastPaceTickMs = GetTickCount64();
+                deviceContext->TxBitBudget = 0;
+                if (!deviceContext->EmulateBaudRate) {
+                    if (deviceContext->BaudPaceTimer != NULL) {
+                        WdfTimerStop(deviceContext->BaudPaceTimer, FALSE);
+                    }
+                    QueueResumePendingWritesLocked(deviceContext);
+                }
+                PairChannel_Unlock(deviceContext->PairChannel);
+            } else {
+                deviceContext->EmulateBaudRate = (enableFlag != 0);
+                deviceContext->LastPaceTickMs = GetTickCount64();
+                deviceContext->TxBitBudget = 0;
+            }
+        }
+        break;
+    }
+
     case IOCTL_SERIAL_LSRMST_INSERT:
     case IOCTL_SERIAL_XOFF_COUNTER:
         status = STATUS_SUCCESS;
@@ -1456,13 +1880,16 @@ EvtIoDeviceControl(
         PSERIAL_PAIR_CHANNEL channel = deviceContext->PairChannel;
 
         if (channel != NULL) {
-            PDEVICE_CONTEXT peerDevice;
+            PDEVICE_CONTEXT targets[MAX_CHANNEL_MEMBERS];
+            ULONG targetCount;
+            ULONG i;
+
             PairChannel_Lock(channel);
             InterlockedOr((LONG *)lineControlRegister, SERIAL_LCR_BREAK);
-            peerDevice = (deviceContext->PairRole == PAIR_ROLE_A) ? channel->DeviceB : channel->DeviceA;
-            if (peerDevice != NULL) {
-                peerDevice->CommErrors |= SERIAL_ERROR_BREAK;
-                PairChannel_NotifyEvent(peerDevice, SERIAL_EV_BREAK);
+            targetCount = PairChannel_GetTargetsLocked(deviceContext, targets, MAX_CHANNEL_MEMBERS);
+            for (i = 0; i < targetCount; i++) {
+                targets[i]->CommErrors |= SERIAL_ERROR_BREAK;
+                PairChannel_NotifyEvent(targets[i], SERIAL_EV_BREAK);
             }
             PairChannel_Unlock(channel);
         } else {
@@ -1498,42 +1925,25 @@ EvtIoDeviceControl(
 
         status = RequestCopyToBuffer(Request, &immediateChar, sizeof(immediateChar));
         if (NT_SUCCESS(status) && channel != NULL) {
-            PRING_BUFFER txBuffer;
-            PDEVICE_CONTEXT peerDevice;
+            PDEVICE_CONTEXT targets[MAX_CHANNEL_MEMBERS];
+            ULONG targetCount;
+            ULONG i;
 
             PairChannel_Lock(channel);
-            txBuffer = PairChannel_GetTxBuffer(deviceContext);
-            if (txBuffer != NULL) {
-                RingBufferWrite(txBuffer, &immediateChar, sizeof(immediateChar));
-            }
+            targetCount = PairChannel_GetTargetsLocked(deviceContext, targets, MAX_CHANNEL_MEMBERS);
+            for (i = 0; i < targetCount; i++) {
+                PDEVICE_CONTEXT target = targets[i];
+                PRING_BUFFER targetRxBuffer;
 
-            peerDevice = (deviceContext->PairRole == PAIR_ROLE_A) ? channel->DeviceB : channel->DeviceA;
-            if (peerDevice != NULL && txBuffer != NULL) {
-                WDFREQUEST peerReadRequest;
-                size_t availableData = 0;
-
-                RingBufferGetAvailableData(txBuffer, &availableData);
-                if (availableData > 0 &&
-                    NT_SUCCESS(WdfIoQueueRetrieveNextRequest(peerDevice->ReadQueue, &peerReadRequest))) {
-                    WDFMEMORY peerOutMemory;
-                    NTSTATUS memStatus = WdfRequestRetrieveOutputMemory(peerReadRequest, &peerOutMemory);
-                    if (NT_SUCCESS(memStatus)) {
-                        size_t reqBufSize = 0;
-                        PVOID pPeerBuf = WdfMemoryGetBuffer(peerOutMemory, &reqBufSize);
-                        size_t bytesCopied = 0;
-
-                        RingBufferRead(txBuffer, (BYTE*)pPeerBuf, reqBufSize, &bytesCopied);
-                        WdfRequestCompleteWithInformation(peerReadRequest, STATUS_SUCCESS, bytesCopied);
-
-                        if (peerDevice->ReadTimeoutTimer != NULL) {
-                            WdfTimerStop(peerDevice->ReadTimeoutTimer, FALSE);
-                        }
-                    } else {
-                        WdfRequestComplete(peerReadRequest, memStatus);
-                    }
+                if (targetCount > 1 && ReadNoFence(&target->IsOpen) == 0) {
+                    continue;
                 }
 
-                PairChannel_NotifyEvent(peerDevice, SERIAL_EV_RXCHAR);
+                targetRxBuffer = PairChannel_GetRxBuffer(target);
+                if (targetRxBuffer != NULL) {
+                    RingBufferWrite(targetRxBuffer, &immediateChar, sizeof(immediateChar));
+                    QueueWakePeerReadsLocked(target, targetRxBuffer);
+                }
             }
             PairChannel_Unlock(channel);
         }

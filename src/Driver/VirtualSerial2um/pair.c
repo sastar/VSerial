@@ -8,8 +8,9 @@ Module Name:
 
 Abstract:
 
-    This module implements the paired virtual serial port channel manager,
-    cross-link buffer mapping, and Null-Modem control signal interconnect.
+    This module implements the general multi-port virtual serial channel
+    router and Null-Modem control signal aggregation across Pair, Loopback,
+    Split, Join, and Bundle topologies.
 
 Environment:
 
@@ -19,7 +20,7 @@ Environment:
 
 #include "internal.h"
 
-// 全局配对管理器单例结构
+// 全局通道管理器单例结构
 typedef struct _PAIR_MANAGER {
     SRWLOCK                 Lock;
     PSERIAL_PAIR_CHANNEL    ChannelListHead;
@@ -31,6 +32,74 @@ static PAIR_MANAGER g_PairManager = {
     NULL,
     FALSE
 };
+
+static
+BOOLEAN
+IsRouteTargetLocked(
+    _In_ PDEVICE_CONTEXT SourceDevice,
+    _In_ PDEVICE_CONTEXT CandidateDevice,
+    _In_ ULONG           ChannelType
+    )
+{
+    if (SourceDevice == NULL || CandidateDevice == NULL) {
+        return FALSE;
+    }
+
+    switch (ChannelType) {
+    case CHANNEL_TYPE_LOOPBACK:
+        return (CandidateDevice == SourceDevice);
+
+    case CHANNEL_TYPE_SPLIT:
+    case CHANNEL_TYPE_JOIN:
+        // Role A 集合与 Role B 集合之间双向互通（1->N 或 N->1）
+        if (SourceDevice->PairRole == PAIR_ROLE_A) {
+            return (CandidateDevice->PairRole != PAIR_ROLE_A);
+        }
+        return (CandidateDevice->PairRole == PAIR_ROLE_A);
+
+    case CHANNEL_TYPE_BUNDLE:
+        // 总线模式：除自身外广播至所有在线成员
+        return (CandidateDevice != SourceDevice);
+
+    case CHANNEL_TYPE_PAIR:
+    default:
+        // 成对直连模式：仅发给不同角色的另一端
+        return (CandidateDevice != SourceDevice && CandidateDevice->PairRole != SourceDevice->PairRole);
+    }
+}
+
+static
+ULONG
+ComputeEffectiveModemControl(
+    _In_ PDEVICE_CONTEXT SourceDevice
+    )
+{
+    ULONG rtsMode = SourceDevice->HandFlow.FlowReplace & SERIAL_RTS_MASK;
+    ULONG dtrMode = SourceDevice->HandFlow.ControlHandShake & SERIAL_DTR_MASK;
+    ULONG effectiveControl = SourceDevice->ModemControlRegister;
+
+    if (rtsMode == SERIAL_RTS_HANDSHAKE) {
+        if (SourceDevice->AutoRtsDeasserted) {
+            effectiveControl &= ~SERIAL_MCR_RTS;
+        } else {
+            effectiveControl |= SERIAL_MCR_RTS;
+        }
+    } else if (SourceDevice->AutoRtsDeasserted) {
+        effectiveControl &= ~SERIAL_MCR_RTS;
+    }
+
+    if (dtrMode == SERIAL_DTR_HANDSHAKE) {
+        if (SourceDevice->AutoDtrDeasserted) {
+            effectiveControl &= ~SERIAL_MCR_DTR;
+        } else {
+            effectiveControl |= SERIAL_MCR_DTR;
+        }
+    } else if (SourceDevice->AutoDtrDeasserted) {
+        effectiveControl &= ~SERIAL_MCR_DTR;
+    }
+
+    return effectiveControl;
+}
 
 VOID
 PairManager_Initialize(
@@ -68,10 +137,13 @@ NTSTATUS
 PairManager_RegisterDevice(
     _In_ PDEVICE_CONTEXT DeviceContext,
     _In_ ULONG           PairId,
-    _In_ ULONG           PairRole
+    _In_ ULONG           PairRole,
+    _In_ ULONG           ChannelType
     )
 {
     PSERIAL_PAIR_CHANNEL channel = NULL;
+    ULONG i;
+    BOOLEAN exists = FALSE;
 
     PairManager_Initialize();
 
@@ -99,44 +171,57 @@ PairManager_RegisterDevice(
         }
 
         channel->PairId = PairId;
+        channel->ChannelType = ChannelType;
         InitializeSRWLock(&channel->Lock);
-
-        RingBufferInitialize(
-            &channel->BufferAtoB,
-            channel->RawBufferAtoB,
-            sizeof(channel->RawBufferAtoB)
-        );
-
-        RingBufferInitialize(
-            &channel->BufferBtoA,
-            channel->RawBufferBtoA,
-            sizeof(channel->RawBufferBtoA)
-        );
 
         channel->Next = g_PairManager.ChannelListHead;
         g_PairManager.ChannelListHead = channel;
     }
 
-    // 绑定设备角色
     AcquireSRWLockExclusive(&channel->Lock);
-    if (PairRole == PAIR_ROLE_A) {
-        channel->DeviceA = DeviceContext;
-    } else {
-        channel->DeviceB = DeviceContext;
+
+    // 防止同一设备重复登记
+    for (i = 0; i < channel->MemberCount; i++) {
+        if (channel->Members[i] == DeviceContext) {
+            exists = TRUE;
+            break;
+        }
+    }
+
+    if (!exists) {
+        if (channel->MemberCount >= MAX_CHANNEL_MEMBERS) {
+            ReleaseSRWLockExclusive(&channel->Lock);
+            ReleaseSRWLockExclusive(&g_PairManager.Lock);
+            Trace(TRACE_LEVEL_ERROR, "Error: Channel PairId %lu reached max member limit %lu",
+                  PairId, (ULONG)MAX_CHANNEL_MEMBERS);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        channel->Members[channel->MemberCount++] = DeviceContext;
+    }
+
+    // 首个成员决定通道类型；若已有成员则以通道记录的为准保持一致
+    if (channel->MemberCount == 1) {
+        channel->ChannelType = ChannelType;
     }
 
     DeviceContext->PairId = PairId;
     DeviceContext->PairRole = PairRole;
+    DeviceContext->ChannelType = channel->ChannelType;
     DeviceContext->PairChannel = channel;
+    DeviceContext->EffectiveModemControl = ComputeEffectiveModemControl(DeviceContext);
 
-    // 默认调制解调器状态初始化：成对连接时双方默认接通（CTS/DSR/DCD）
+    // 默认调制解调器状态初始化：默认接通（CTS/DSR/DCD）
     DeviceContext->ModemStatus = SERIAL_CTS_STATE | SERIAL_DSR_STATE | SERIAL_DCD_STATE;
+
+    // 成员上线后同步刷新控制线聚合状态
+    PairChannel_UpdateModemLinesLocked(DeviceContext);
 
     ReleaseSRWLockExclusive(&channel->Lock);
     ReleaseSRWLockExclusive(&g_PairManager.Lock);
 
-    Trace(TRACE_LEVEL_INFO, "PairManager: Registered Device 0x%p to PairId %lu Role %lu",
-          DeviceContext, PairId, PairRole);
+    Trace(TRACE_LEVEL_INFO,
+          "PairManager: Registered Device 0x%p to PairId %lu Role %lu Type %lu (Members=%lu)",
+          DeviceContext, PairId, PairRole, channel->ChannelType, channel->MemberCount);
 
     return STATUS_SUCCESS;
 }
@@ -147,6 +232,9 @@ PairManager_UnregisterDevice(
     )
 {
     PSERIAL_PAIR_CHANNEL channel;
+    ULONG i;
+    ULONG j;
+    BOOLEAN empty;
 
     if (DeviceContext == NULL || DeviceContext->PairChannel == NULL) {
         return;
@@ -157,17 +245,24 @@ PairManager_UnregisterDevice(
     AcquireSRWLockExclusive(&g_PairManager.Lock);
     AcquireSRWLockExclusive(&channel->Lock);
 
-    if (DeviceContext->PairRole == PAIR_ROLE_A) {
-        channel->DeviceA = NULL;
-    } else {
-        channel->DeviceB = NULL;
+    for (i = 0; i < channel->MemberCount; i++) {
+        if (channel->Members[i] == DeviceContext) {
+            for (j = i + 1; j < channel->MemberCount; j++) {
+                channel->Members[j - 1] = channel->Members[j];
+            }
+            channel->Members[channel->MemberCount - 1] = NULL;
+            channel->MemberCount--;
+            break;
+        }
     }
+
     DeviceContext->PairChannel = NULL;
+    empty = (channel->MemberCount == 0);
 
     ReleaseSRWLockExclusive(&channel->Lock);
 
-    // 若两端均已解绑，则销毁通道
-    if (channel->DeviceA == NULL && channel->DeviceB == NULL) {
+    // 若通道内已无成员，则从链表摘除并释放
+    if (empty) {
         PSERIAL_PAIR_CHANNEL curr = g_PairManager.ChannelListHead;
         PSERIAL_PAIR_CHANNEL prev = NULL;
 
@@ -193,31 +288,6 @@ PairManager_UnregisterDevice(
     ReleaseSRWLockExclusive(&g_PairManager.Lock);
 }
 
-struct _DEVICE_CONTEXT *
-PairManager_GetPeerDevice(
-    _In_ PDEVICE_CONTEXT DeviceContext
-    )
-{
-    PSERIAL_PAIR_CHANNEL channel;
-    struct _DEVICE_CONTEXT *peer = NULL;
-
-    if (DeviceContext == NULL || DeviceContext->PairChannel == NULL) {
-        return NULL;
-    }
-
-    channel = DeviceContext->PairChannel;
-    AcquireSRWLockShared(&channel->Lock);
-
-    if (DeviceContext->PairRole == PAIR_ROLE_A) {
-        peer = channel->DeviceB;
-    } else {
-        peer = channel->DeviceA;
-    }
-
-    ReleaseSRWLockShared(&channel->Lock);
-    return peer;
-}
-
 VOID
 PairChannel_Lock(
     _In_ PSERIAL_PAIR_CHANNEL Channel
@@ -235,37 +305,45 @@ PairChannel_Unlock(
 }
 
 PRING_BUFFER
-PairChannel_GetTxBuffer(
-    _In_ PDEVICE_CONTEXT DeviceContext
-    )
-{
-    PSERIAL_PAIR_CHANNEL channel = DeviceContext->PairChannel;
-    if (channel == NULL) {
-        return NULL;
-    }
-
-    if (DeviceContext->PairRole == PAIR_ROLE_A) {
-        return &channel->BufferAtoB;
-    } else {
-        return &channel->BufferBtoA;
-    }
-}
-
-PRING_BUFFER
 PairChannel_GetRxBuffer(
     _In_ PDEVICE_CONTEXT DeviceContext
     )
 {
-    PSERIAL_PAIR_CHANNEL channel = DeviceContext->PairChannel;
-    if (channel == NULL) {
+    if (DeviceContext == NULL || DeviceContext->RxRawBuffer == NULL) {
         return NULL;
     }
 
-    if (DeviceContext->PairRole == PAIR_ROLE_A) {
-        return &channel->BufferBtoA;
-    } else {
-        return &channel->BufferAtoB;
+    return &DeviceContext->RxBuffer;
+}
+
+ULONG
+PairChannel_GetTargetsLocked(
+    _In_  PDEVICE_CONTEXT   SourceDevice,
+    _Out_ PDEVICE_CONTEXT  *Targets,
+    _In_  ULONG             MaxTargets
+    )
+{
+    PSERIAL_PAIR_CHANNEL channel;
+    ULONG count = 0;
+    ULONG i;
+
+    if (SourceDevice == NULL || Targets == NULL || MaxTargets == 0) {
+        return 0;
     }
+
+    channel = SourceDevice->PairChannel;
+    if (channel == NULL) {
+        return 0;
+    }
+
+    for (i = 0; i < channel->MemberCount && count < MaxTargets; i++) {
+        PDEVICE_CONTEXT candidate = channel->Members[i];
+        if (IsRouteTargetLocked(SourceDevice, candidate, channel->ChannelType)) {
+            Targets[count++] = candidate;
+        }
+    }
+
+    return count;
 }
 
 VOID
@@ -273,80 +351,60 @@ PairChannel_UpdateModemLinesLocked(
     _In_ PDEVICE_CONTEXT SourceDevice
     )
 {
-    PSERIAL_PAIR_CHANNEL channel = SourceDevice->PairChannel;
-    PDEVICE_CONTEXT peerDevice;
-    ULONG effectiveControl;
-    ULONG oldStatus;
-    ULONG eventMask = 0;
+    PSERIAL_PAIR_CHANNEL channel;
+    PDEVICE_CONTEXT targets[MAX_CHANNEL_MEMBERS];
+    ULONG targetCount;
+    ULONG i;
+    ULONG j;
 
-    if (channel == NULL) {
+    if (SourceDevice == NULL || SourceDevice->PairChannel == NULL) {
         return;
     }
 
-    // 结合软件设置的 MCR、握手模式与高水位自动流控拉低标志，计算实际生效的控制线输出
-    ULONG rtsMode = SourceDevice->HandFlow.FlowReplace & SERIAL_RTS_MASK;
-    ULONG dtrMode = SourceDevice->HandFlow.ControlHandShake & SERIAL_DTR_MASK;
+    channel = SourceDevice->PairChannel;
+    SourceDevice->EffectiveModemControl = ComputeEffectiveModemControl(SourceDevice);
 
-    effectiveControl = SourceDevice->ModemControlRegister;
+    targetCount = PairChannel_GetTargetsLocked(SourceDevice, targets, MAX_CHANNEL_MEMBERS);
+    for (i = 0; i < targetCount; i++) {
+        PDEVICE_CONTEXT target = targets[i];
+        ULONG combinedControl = 0;
+        ULONG oldStatus = target->ModemStatus;
+        ULONG eventMask = 0;
 
-    if (rtsMode == SERIAL_RTS_HANDSHAKE) {
-        if (SourceDevice->AutoRtsDeasserted) {
-            effectiveControl &= ~SERIAL_MCR_RTS;
-        } else {
-            effectiveControl |= SERIAL_MCR_RTS;
+        // 聚合所有会向 target 发送数据的上游成员控制线（OR 语义）
+        for (j = 0; j < channel->MemberCount; j++) {
+            PDEVICE_CONTEXT src = channel->Members[j];
+            if (IsRouteTargetLocked(src, target, channel->ChannelType)) {
+                combinedControl |= src->EffectiveModemControl;
+            }
         }
-    } else if (SourceDevice->AutoRtsDeasserted) {
-        effectiveControl &= ~SERIAL_MCR_RTS;
-    }
-
-    if (dtrMode == SERIAL_DTR_HANDSHAKE) {
-        if (SourceDevice->AutoDtrDeasserted) {
-            effectiveControl &= ~SERIAL_MCR_DTR;
-        } else {
-            effectiveControl |= SERIAL_MCR_DTR;
-        }
-    } else if (SourceDevice->AutoDtrDeasserted) {
-        effectiveControl &= ~SERIAL_MCR_DTR;
-    }
-
-    if (SourceDevice->PairRole == PAIR_ROLE_A) {
-        channel->ModemControlA = effectiveControl;
-        peerDevice = channel->DeviceB;
-    } else {
-        channel->ModemControlB = effectiveControl;
-        peerDevice = channel->DeviceA;
-    }
-
-    if (peerDevice != NULL) {
-        oldStatus = peerDevice->ModemStatus;
 
         // Null-Modem 交叉映射逻辑：
-        // 1. 本端 RTS 对应对端 CTS
-        if (effectiveControl & SERIAL_MCR_RTS) {
-            peerDevice->ModemStatus |= SERIAL_CTS_STATE;
+        // 1. 上游 RTS 对应本端 CTS
+        if (combinedControl & SERIAL_MCR_RTS) {
+            target->ModemStatus |= SERIAL_CTS_STATE;
         } else {
-            peerDevice->ModemStatus &= ~SERIAL_CTS_STATE;
+            target->ModemStatus &= ~SERIAL_CTS_STATE;
         }
-        if ((oldStatus ^ peerDevice->ModemStatus) & SERIAL_CTS_STATE) {
+        if ((oldStatus ^ target->ModemStatus) & SERIAL_CTS_STATE) {
             eventMask |= SERIAL_EV_CTS;
         }
 
-        // 2. 本端 DTR 对应对端 DSR 与 DCD (RLSD)
-        if (effectiveControl & SERIAL_MCR_DTR) {
-            peerDevice->ModemStatus |= (SERIAL_DSR_STATE | SERIAL_DCD_STATE);
+        // 2. 上游 DTR 对应本端 DSR 与 DCD (RLSD)
+        if (combinedControl & SERIAL_MCR_DTR) {
+            target->ModemStatus |= (SERIAL_DSR_STATE | SERIAL_DCD_STATE);
         } else {
-            peerDevice->ModemStatus &= ~(SERIAL_DSR_STATE | SERIAL_DCD_STATE);
+            target->ModemStatus &= ~(SERIAL_DSR_STATE | SERIAL_DCD_STATE);
         }
-        if ((oldStatus ^ peerDevice->ModemStatus) & SERIAL_DSR_STATE) {
+        if ((oldStatus ^ target->ModemStatus) & SERIAL_DSR_STATE) {
             eventMask |= SERIAL_EV_DSR;
         }
-        if ((oldStatus ^ peerDevice->ModemStatus) & SERIAL_DCD_STATE) {
+        if ((oldStatus ^ target->ModemStatus) & SERIAL_DCD_STATE) {
             eventMask |= SERIAL_EV_RLSD;
         }
 
-        // 仅在信号实际变化时通知对端事件等待队列
         if (eventMask != 0) {
-            PairChannel_NotifyEvent(peerDevice, eventMask);
+            PairChannel_NotifyEvent(target, eventMask);
         }
     }
 }
@@ -357,23 +415,20 @@ PairChannel_UpdateModemLines(
     _In_ ULONG           NewModemControl
     )
 {
-    PSERIAL_PAIR_CHANNEL channel = SourceDevice->PairChannel;
-    PDEVICE_CONTEXT peerDevice;
+    PSERIAL_PAIR_CHANNEL channel;
 
-    if (channel == NULL) {
+    if (SourceDevice == NULL || SourceDevice->PairChannel == NULL) {
         return;
     }
 
+    channel = SourceDevice->PairChannel;
     AcquireSRWLockExclusive(&channel->Lock);
 
     SourceDevice->ModemControlRegister = NewModemControl;
     PairChannel_UpdateModemLinesLocked(SourceDevice);
 
-    peerDevice = (SourceDevice->PairRole == PAIR_ROLE_A) ? channel->DeviceB : channel->DeviceA;
-    if (peerDevice != NULL) {
-        // 对端 CTS/DSR/DCD 恢复为高时，立即唤醒其因流控挂起的写请求
-        QueueResumePendingWritesLocked(peerDevice);
-    }
+    // 控制线变化后统一尝试唤醒通道内因流控挂起的写请求
+    QueueResumePendingWritesLocked(SourceDevice);
 
     ReleaseSRWLockExclusive(&channel->Lock);
 }

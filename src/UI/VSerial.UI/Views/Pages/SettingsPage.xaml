@@ -1,0 +1,80 @@
+<UserControl x:Class="VSerial.UI.Views.Pages.SettingsPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="16,10,16,14">
+            <TextBlock Text="{DynamicResource Nav_Settings}"
+                       FontSize="18"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock Text="{DynamicResource Page_Settings_Subtitle}"
+                       FontSize="12"
+                       Margin="0,2,0,10"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+
+            <TextBlock Text="{DynamicResource Settings_Appearance}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,8" />
+
+            <!-- 深浅色主题 -->
+            <ui:Card Margin="0,0,0,10" Padding="16,12">
+                <DockPanel>
+                    <ui:ToggleSwitch DockPanel.Dock="Right"
+                                     IsChecked="{Binding IsDarkTheme, Mode=TwoWay}"
+                                     VerticalAlignment="Center" />
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="{DynamicResource Settings_DarkMode}" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                        <TextBlock Text="{DynamicResource Settings_DarkMode_Desc}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,2,0,0" />
+                    </StackPanel>
+                </DockPanel>
+            </ui:Card>
+
+            <!-- 界面语言 -->
+            <ui:Card Margin="0,0,0,10" Padding="16,12">
+                <DockPanel>
+                    <ComboBox DockPanel.Dock="Right"
+                              Width="160"
+                              ItemsSource="{Binding SupportedLanguages}"
+                              SelectedItem="{Binding CurrentLanguage}"
+                              DisplayMemberPath="NativeName"
+                              VerticalAlignment="Center" />
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="{DynamicResource Settings_Language}" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                        <TextBlock Text="{DynamicResource Settings_Language_Desc}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,2,0,0" />
+                    </StackPanel>
+                </DockPanel>
+            </ui:Card>
+
+            <!-- 监控轮询间隔 -->
+            <ui:Card Margin="0,0,0,16" Padding="16,12">
+                <DockPanel>
+                    <ComboBox DockPanel.Dock="Right"
+                              Width="160"
+                              ItemsSource="{Binding SupportedPollIntervals}"
+                              SelectedItem="{Binding PollIntervalMs}"
+                              VerticalAlignment="Center" />
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="{DynamicResource Settings_PollInterval}" FontSize="13.5" FontWeight="Medium" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                        <TextBlock Text="{DynamicResource Settings_PollInterval_Desc}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,2,0,0" />
+                    </StackPanel>
+                </DockPanel>
+            </ui:Card>
+
+            <!-- 关于信息 -->
+            <TextBlock Text="{DynamicResource Settings_About}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,8" />
+            <ui:Card Padding="16,14">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Image Source="/Assets/vserial.png" Width="40" Height="40" Margin="0,0,14,0" />
+                    <StackPanel VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="VSerial" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,8,0" />
+                            <Border Background="{DynamicResource ControlFillColorSecondaryBrush}" CornerRadius="4" Padding="6,1" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding AppVersion, StringFormat='v{0}'}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </Border>
+                        </StackPanel>
+                        <TextBlock Text="{DynamicResource Settings_About_Desc}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,4,0,0" />
+                    </StackPanel>
+                </StackPanel>
+            </ui:Card>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

@@ -62,6 +62,7 @@ EVT_WDF_IO_QUEUE_IO_DEVICE_CONTROL  EvtIoDeviceControl;
 EVT_WDF_IO_QUEUE_IO_CANCELED_ON_QUEUE EvtIoCanceledOnQueue;
 EVT_WDF_TIMER                         EvtReadTimeoutTimer;
 EVT_WDF_TIMER                         EvtWriteTimeoutTimer;
+EVT_WDF_TIMER                         EvtBaudPaceTimer;
 
 // 锁内流控与背压辅助函数（调用方必须已持有 PairChannel_Lock）
 ULONG

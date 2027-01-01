@@ -83,4 +83,41 @@ public class VirtualPortPairTests
         Assert.Contains("端口异常", pair.StatusDescription);
         Assert.Contains("未安装驱动程序", pair.StatusDescription);
     }
+
+    [Fact]
+    public void Status_WhenBothPortsDisabled_ShouldBeDisabledNotFault()
+    {
+        // 构造双端被主动禁用 (CM_PROB_DISABLED = 22) 的配对
+        var pair = new VirtualPortPair
+        {
+            PairId = 5,
+            HasPortA = true,
+            HasPortB = true,
+            PortA = new VirtualPortInfo { PortName = "COM16", IsStarted = false, ProblemCode = VirtualPortInfo.ProblemCodeDisabled },
+            PortB = new VirtualPortInfo { PortName = "COM17", IsStarted = false, ProblemCode = VirtualPortInfo.ProblemCodeDisabled }
+        };
+
+        Assert.True(pair.PortA.IsDisabled);
+        Assert.True(pair.PortB.IsDisabled);
+        Assert.Equal(PairStatus.Disabled, pair.Status);
+        Assert.Equal("已禁用 (Disabled)", pair.StatusDescription);
+    }
+
+    [Fact]
+    public void Status_WhenOneDisabledAndOneFault_ShouldBeDeviceProblem()
+    {
+        // 构造一端禁用、另一端存在真实故障码 (Code 10) 的配对，应仍报告为端口故障
+        var pair = new VirtualPortPair
+        {
+            PairId = 6,
+            HasPortA = true,
+            HasPortB = true,
+            PortA = new VirtualPortInfo { PortName = "COM18", IsStarted = false, ProblemCode = VirtualPortInfo.ProblemCodeDisabled },
+            PortB = new VirtualPortInfo { PortName = "COM19", IsStarted = false, ProblemCode = 10 }
+        };
+
+        Assert.True(pair.PortA.IsDisabled);
+        Assert.False(pair.PortB.IsDisabled);
+        Assert.Equal(PairStatus.DeviceProblem, pair.Status);
+    }
 }

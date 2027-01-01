@@ -392,6 +392,88 @@ def test_flow_control_and_backpressure(serA, serB):
         serA.write_timeout = orig_write_timeout_a
 
 
+def test_monitor_and_baud_emulation(port_a, port_b):
+    import ctypes
+    from ctypes import wintypes
+
+    print("\n[测试 6] 只读监控子路径 (\\monitor) 与波特率仿真限速测试...")
+
+    IOCTL_VSERIAL_GET_PORT_METRICS = 0x001B2004
+    IOCTL_VSERIAL_SET_EMULATE_BAUD = 0x001B2008
+    GENERIC_READ_WRITE = 0xC0000000
+    FILE_SHARE_RW = 0x3
+    OPEN_EXISTING = 3
+    INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+    class VSERIAL_PORT_METRICS(ctypes.Structure):
+        _fields_ = [
+            ("StructSize", wintypes.DWORD),
+            ("IsOpen", wintypes.DWORD),
+            ("BaudRate", wintypes.DWORD),
+            ("ModemControl", wintypes.DWORD),
+            ("ModemStatus", wintypes.DWORD),
+            ("HoldReasons", wintypes.DWORD),
+            ("RxQueueUsed", wintypes.DWORD),
+            ("PendingWrites", wintypes.DWORD),
+            ("EmulateBaudRate", wintypes.DWORD),
+            ("IsBreakOn", wintypes.DWORD),
+            ("WordLength", ctypes.c_ubyte),
+            ("Parity", ctypes.c_ubyte),
+            ("StopBits", ctypes.c_ubyte),
+            ("Reserved", ctypes.c_ubyte),
+            ("Reserved2", wintypes.DWORD),
+            ("RxBytesTotal", ctypes.c_ulonglong),
+            ("TxBytesTotal", ctypes.c_ulonglong),
+        ]
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    # 1. 在端口空闲时确认监控可见 IsOpen=0，再打开端口确认并发监控 IsOpen=1 且字节计数准确
+    mon_a = k32.CreateFileW(f"\\\\.\\{port_a}\\monitor", GENERIC_READ_WRITE, FILE_SHARE_RW, None, OPEN_EXISTING, 0x80, None)
+    assert mon_a != INVALID_HANDLE_VALUE and mon_a != -1, f"打开监控子路径失败 (err={ctypes.get_last_error()})，请确认已安装最新驱动！"
+
+    try:
+        returned = wintypes.DWORD()
+        m0 = VSERIAL_PORT_METRICS()
+        ok = k32.DeviceIoControl(mon_a, IOCTL_VSERIAL_GET_PORT_METRICS, None, 0, ctypes.byref(m0), ctypes.sizeof(m0), ctypes.byref(returned), None)
+        assert ok and returned.value == ctypes.sizeof(VSERIAL_PORT_METRICS), f"查询监控指标失败 err={ctypes.get_last_error()}"
+        assert m0.IsOpen == 0, f"期望空闲时 IsOpen=0，实际={m0.IsOpen}"
+
+        sA = serial.Serial(port_a, 9600, timeout=2.0, write_timeout=3.0)
+        sB = serial.Serial(port_b, 9600, timeout=2.0, write_timeout=3.0)
+        try:
+            m1 = VSERIAL_PORT_METRICS()
+            ok = k32.DeviceIoControl(mon_a, IOCTL_VSERIAL_GET_PORT_METRICS, None, 0, ctypes.byref(m1), ctypes.sizeof(m1), ctypes.byref(returned), None)
+            assert ok and m1.IsOpen == 1, f"独占打开后期望监控 IsOpen=1，实际={m1.IsOpen}"
+            base_tx = m1.TxBytesTotal
+
+            # 2. 动态开启 9600 bps 严格波特率仿真限速并验证 512 字节耗时 (>= 0.35s)
+            enable = wintypes.DWORD(1)
+            ok = k32.DeviceIoControl(mon_a, IOCTL_VSERIAL_SET_EMULATE_BAUD, ctypes.byref(enable), 4, None, 0, ctypes.byref(returned), None)
+            assert ok, f"开启波特率限速失败 err={ctypes.get_last_error()}"
+
+            payload = b"P" * 512
+            t0 = time.time()
+            sA.write(payload)
+            elapsed = time.time() - t0
+            assert elapsed >= 0.35, f"9600 bps 发送 512B 过快，限速未生效！耗时: {elapsed:.3f}s"
+
+            received = sB.read(len(payload))
+            assert received == payload, f"波特率限速传输数据不完整！收到 {len(received)} 字节"
+
+            m2 = VSERIAL_PORT_METRICS()
+            ok = k32.DeviceIoControl(mon_a, IOCTL_VSERIAL_GET_PORT_METRICS, None, 0, ctypes.byref(m2), ctypes.sizeof(m2), ctypes.byref(returned), None)
+            assert ok and (m2.TxBytesTotal - base_tx) >= 512, "监控 TX 字节计数增量异常！"
+            print(f"  [√] 监控并发查询与 9600 bps 限速校验成功！512B 耗时: {elapsed * 1000:.1f} ms")
+        finally:
+            disable = wintypes.DWORD(0)
+            k32.DeviceIoControl(mon_a, IOCTL_VSERIAL_SET_EMULATE_BAUD, ctypes.byref(disable), 4, None, 0, ctypes.byref(returned), None)
+            sA.close()
+            sB.close()
+    finally:
+        k32.CloseHandle(mon_a)
+
+
 def main():
     parser = argparse.ArgumentParser(description="VSerial 虚拟串口对互通测试工具")
     parser.add_argument("--portA", default="COM10", help="端口 A (默认: COM10)")
@@ -419,11 +501,16 @@ def main():
         test_modem_signals(serA, serB)
         test_flow_control_and_backpressure(serA, serB)
         print("\n=========================================================")
-        print(" [√] 所有测试用例全部通过！虚拟串口对运行完全正常！")
+        print(" [√] 基础/流控/背压/Break 测试全部通过！")
         print("=========================================================")
     finally:
         serA.close()
         serB.close()
+
+    test_monitor_and_baud_emulation(args.portA, args.portB)
+    print("\n=========================================================")
+    print(" [√] 所有测试用例全部通过！虚拟串口对运行完全正常！")
+    print("=========================================================")
 
     return 0
 

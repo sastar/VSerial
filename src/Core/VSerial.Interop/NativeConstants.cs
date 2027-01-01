@@ -29,6 +29,7 @@ public static class NativeConstants
     public const uint SPDRP_DEVICEDESC = 0x00000000;
     public const uint SPDRP_HARDWAREID = 0x00000001;
     public const uint SPDRP_FRIENDLYNAME = 0x0000000C;
+    public const uint SPDRP_PHYSICAL_DEVICE_OBJECT_NAME = 0x0000000E;
 
     // 设备安装函数 (DIF) 消息代码
     public const uint DIF_INSTALLDEVICE = 0x00000001;

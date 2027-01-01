@@ -37,4 +37,22 @@ public static partial class NativeMethods
         uint dnDevInst,
         uint ulFlags
     );
+
+    /// <summary>
+    /// 禁用指定设备节点 (CM_Disable_DevNode)
+    /// </summary>
+    [DllImport(CFGMGR32_LIB)]
+    public static extern uint CM_Disable_DevNode(
+        uint dnDevInst,
+        uint ulFlags
+    );
+
+    /// <summary>
+    /// 启用指定设备节点 (CM_Enable_DevNode)
+    /// </summary>
+    [DllImport(CFGMGR32_LIB)]
+    public static extern uint CM_Enable_DevNode(
+        uint dnDevInst,
+        uint ulFlags
+    );
 }

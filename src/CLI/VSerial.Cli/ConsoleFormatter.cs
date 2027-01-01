@@ -9,7 +9,7 @@ namespace VSerial.Cli;
 /// </summary>
 public static class ConsoleFormatter
 {
-    private const string Version = "2.1.0";
+    private const string Version = "2.3.1";
 
     public static void PrintBanner()
     {
@@ -46,15 +46,25 @@ public static class ConsoleFormatter
         WriteSection("USAGE");
         WriteUsage("vserial <command> [subcommand] [arguments] [options]\n");
 
-        WriteSection("PORT PAIR COMMANDS");
+        WriteSection("PORT PAIR & TOPOLOGY COMMANDS");
         WriteCommand("create <portA> <portB>", "Quickly create a virtual COM port pair (auto ID)");
         WriteCommand("create <id> <portA> <portB>", "Create a pair with specified Pair ID");
-        WriteCommand("delete <id>", "Safely remove the specified virtual COM port pair");
+        WriteCommand("loopback <port>", "Create a self-loopback port [--id <id>] [--emulate-baud]");
+        WriteCommand("split <src> <t1> [t2 ...]", "Create 1->N split broadcast [--physical] [--id <id>]");
+        WriteCommand("join <s1> [s2 ...] --to <dst>", "Create N->1 join channel [--physical] [--id <id>]");
+        WriteCommand("bundle <p1> <p2> [p3 ...]", "Create N<->N shared bus [--id <id>] [--emulate-baud]");
+        WriteCommand("bridge --id <id>", "Run foreground physical COM port bridge for Split/Join");
+        WriteCommand("delete <id>", "Safely remove the specified virtual COM port channel");
         WriteCommand("delete all", "Remove all virtual COM port pairs from system");
         WriteCommand("list", "Display all currently installed virtual COM port pairs");
-        WriteCommand("pair add", "Add pair with flags: --id <id> -a <portA> -b <portB>");
+        WriteCommand("pair add", "Add pair: --id <id> -a <portA> -b <portB> [--emulate-baud]");
+        WriteCommand("pair enable --id <id>", "Enable a disabled virtual COM port pair");
+        WriteCommand("pair disable --id <id>", "Disable a virtual COM port pair without deleting");
         WriteCommand("pair remove", "Remove pair: --id <id> or --all");
-        WriteCommand("pair list", "Alias for 'list'\n");
+        WriteCommand("pair list", "Alias for 'list'");
+        WriteCommand("monitor <port>", "Live-monitor port status, rates, and signal lines");
+        WriteCommand("export <file.json>", "Export all virtual COM port pairs to a JSON profile");
+        WriteCommand("import <file.json>", "Import and create port pairs from a JSON profile\n");
 
         WriteSection("DRIVER COMMANDS");
         WriteCommand("status", "Show driver installation, service status and active pairs");
@@ -69,9 +79,19 @@ public static class ConsoleFormatter
         WriteSection("EXAMPLES");
         WriteExample("vserial create COM10 COM11", "Create COM10 <-> COM11 with auto-assigned ID");
         WriteExample("vserial create 2 COM20 COM21", "Create Pair 2 explicitly with COM20 and COM21");
+        WriteExample("vserial loopback COM30", "Create self-loopback virtual port on COM30");
+        WriteExample("vserial split COM40 COM41 COM42", "Broadcast COM40 traffic to COM41 and COM42");
+        WriteExample("vserial split COM3 COM10 COM11 --physical", "Share hardware COM3 across virtual COM10 and COM11");
+        WriteExample("vserial join COM3 COM4 --to COM10 --physical", "Aggregate hardware COM3 and COM4 into virtual COM10");
+        WriteExample("vserial join COM50 COM51 --to COM52", "Merge COM50 and COM51 into COM52");
+        WriteExample("vserial bundle COM60 COM61 COM62", "Create a 3-port shared bus");
+        WriteExample("vserial bridge --id 2", "Start foreground bridge daemon for channel ID 2");
         WriteExample("vserial list", "Inspect status of all virtual port pairs");
         WriteExample("vserial delete 1", "Delete virtual COM port pair ID 1");
         WriteExample("vserial delete all", "Remove all virtual port pairs");
+        WriteExample("vserial monitor COM10", "Live-monitor COM10 traffic and modem signals");
+        WriteExample("vserial export pairs.json", "Backup current virtual port configuration");
+        WriteExample("vserial import pairs.json", "Restore virtual port pairs from JSON profile");
         WriteExample("vserial driver status", "Inspect UMDF kernel driver operational state");
         Console.WriteLine();
     }
@@ -79,35 +99,35 @@ public static class ConsoleFormatter
     public static void PrintPairsTable(IReadOnlyList<VirtualPortPair> pairs)
     {
         Console.ForegroundColor = ConsoleColor.White;
-        Console.WriteLine("Virtual Serial Port Pairs:");
+        Console.WriteLine("Virtual Serial Port Channels:");
         Console.ResetColor();
 
         Console.ForegroundColor = ConsoleColor.DarkGray;
-        Console.WriteLine("┌──────────┬──────────────────┬──────────────────┬──────────────────────────────┐");
+        Console.WriteLine("┌──────┬──────────┬──────────────────────────────────┬────────────────────────┐");
         Console.Write("│ ");
         Console.ForegroundColor = ConsoleColor.Cyan;
-        Console.Write($"{"PAIR ID",-8}");
+        Console.Write($"{"ID",-4}");
         Console.ForegroundColor = ConsoleColor.DarkGray;
         Console.Write(" │ ");
         Console.ForegroundColor = ConsoleColor.Cyan;
-        Console.Write($"{"PORT A",-16}");
+        Console.Write($"{"TYPE",-8}");
         Console.ForegroundColor = ConsoleColor.DarkGray;
         Console.Write(" │ ");
         Console.ForegroundColor = ConsoleColor.Cyan;
-        Console.Write($"{"PORT B",-16}");
+        Console.Write($"{"TOPOLOGY / PORTS",-32}");
         Console.ForegroundColor = ConsoleColor.DarkGray;
         Console.Write(" │ ");
         Console.ForegroundColor = ConsoleColor.Cyan;
-        Console.Write($"{"STATUS",-28}");
+        Console.Write($"{"STATUS",-22}");
         Console.ForegroundColor = ConsoleColor.DarkGray;
         Console.WriteLine(" │");
-        Console.WriteLine("├──────────┼──────────────────┼──────────────────┼──────────────────────────────┤");
+        Console.WriteLine("├──────┼──────────┼──────────────────────────────────┼────────────────────────┤");
 
         if (pairs.Count == 0)
         {
             Console.Write("│ ");
             Console.ForegroundColor = ConsoleColor.DarkYellow;
-            Console.Write($"{"  No virtual serial port pairs found in the system.",-76}");
+            Console.Write($"{"  No virtual serial port channels found in the system.",-74}");
             Console.ForegroundColor = ConsoleColor.DarkGray;
             Console.WriteLine(" │");
         }
@@ -115,39 +135,46 @@ public static class ConsoleFormatter
         {
             foreach (var p in pairs)
             {
-                string portAStr = p.HasPortA ? p.PortA.PortName : "[Unassigned]";
-                string portBStr = p.HasPortB ? p.PortB.PortName : "[Unassigned]";
+                string typeText = p.ChannelType.ToString().ToUpperInvariant();
+                string topoText = p.DisplayName.Length > 32
+                    ? p.DisplayName[..29] + "..."
+                    : p.DisplayName;
 
                 Console.Write("│ ");
                 Console.ForegroundColor = ConsoleColor.Yellow;
-                Console.Write($"{p.PairId,-8}");
+                Console.Write($"{p.PairId,-4}");
+                Console.ForegroundColor = ConsoleColor.DarkGray;
+                Console.Write(" │ ");
+
+                Console.ForegroundColor = ConsoleColor.Cyan;
+                Console.Write($"{typeText,-8}");
                 Console.ForegroundColor = ConsoleColor.DarkGray;
                 Console.Write(" │ ");
 
                 Console.ForegroundColor = ConsoleColor.White;
-                Console.Write($"{portAStr,-16}");
-                Console.ForegroundColor = ConsoleColor.DarkGray;
-                Console.Write(" │ ");
-
-                Console.ForegroundColor = ConsoleColor.White;
-                Console.Write($"{portBStr,-16}");
+                Console.Write($"{topoText,-32}");
                 Console.ForegroundColor = ConsoleColor.DarkGray;
                 Console.Write(" │ ");
 
                 if (p.Status == PairStatus.Normal)
                 {
                     Console.ForegroundColor = ConsoleColor.Green;
-                    Console.Write($"{"● Ready (Normal)",-28}");
+                    Console.Write($"{"● Ready (Normal)",-22}");
+                }
+                else if (p.Status == PairStatus.Disabled)
+                {
+                    Console.ForegroundColor = ConsoleColor.DarkGray;
+                    Console.Write($"{"○ Disabled",-22}");
                 }
                 else if (p.Status == PairStatus.DeviceProblem)
                 {
                     Console.ForegroundColor = ConsoleColor.Red;
-                    Console.Write($"{$"✖ Fault (Problem)",-28}");
+                    Console.Write($"{"✖ Fault (Problem)",-22}");
                 }
                 else
                 {
                     Console.ForegroundColor = ConsoleColor.Yellow;
-                    Console.Write($"{"▲ Incomplete",-28}");
+                    Console.Write($"{"▲ Incomplete",-22}");
                 }
 
                 Console.ForegroundColor = ConsoleColor.DarkGray;
@@ -156,11 +183,11 @@ public static class ConsoleFormatter
         }
 
         Console.ForegroundColor = ConsoleColor.DarkGray;
-        Console.WriteLine("└──────────┴──────────────────┴──────────────────┴──────────────────────────────┘");
+        Console.WriteLine("└──────┴──────────┴──────────────────────────────────┴────────────────────────┘");
         Console.ResetColor();
 
         Console.ForegroundColor = ConsoleColor.DarkGray;
-        Console.WriteLine($"Total: {pairs.Count} pair(s) loaded.\n");
+        Console.WriteLine($"Total: {pairs.Count} channel(s) loaded.\n");
         Console.ResetColor();
     }
 
@@ -243,6 +270,56 @@ public static class ConsoleFormatter
 
         Console.ResetColor();
         Console.WriteLine();
+    }
+
+    public static void PrintPortMetrics(PortMetricsSnapshot m)
+    {
+        Console.ForegroundColor = ConsoleColor.White;
+        Console.Write($"  Port: ");
+        Console.ForegroundColor = ConsoleColor.Cyan;
+        Console.Write($"{m.PortName,-8}");
+
+        if (!m.IsAvailable)
+        {
+            Console.ForegroundColor = ConsoleColor.Red;
+            Console.WriteLine("  [Unavailable / Monitor path not supported by loaded driver]");
+            Console.ResetColor();
+            return;
+        }
+
+        Console.ForegroundColor = m.IsOpen ? ConsoleColor.Green : ConsoleColor.DarkGray;
+        Console.WriteLine(m.IsOpen ? "  [OPEN]" : "  [IDLE]");
+
+        Console.ForegroundColor = ConsoleColor.Gray;
+        Console.WriteLine($"  Params : {m.LineFormat}   BaudEmulation: {(m.EmulateBaudRate ? "ON" : "OFF")}");
+        Console.WriteLine($"  Traffic: RX {m.RxBytesTotal} B ({m.RxRateDisplay})   TX {m.TxBytesTotal} B ({m.TxRateDisplay})   RxQueue: {m.RxQueueUsed} B   PendingTx: {m.PendingWrites}");
+
+        Console.Write("  Signals: ");
+        WriteSignalFlag("RTS", m.IsRtsOn);
+        WriteSignalFlag("CTS", m.IsCtsOn);
+        WriteSignalFlag("DTR", m.IsDtrOn);
+        WriteSignalFlag("DSR", m.IsDsrOn);
+        WriteSignalFlag("DCD", m.IsDcdOn);
+        WriteSignalFlag("BRK", m.IsBreakOn, warnColor: ConsoleColor.Red);
+        Console.WriteLine();
+
+        if (m.IsTxHeld)
+        {
+            Console.ForegroundColor = ConsoleColor.Yellow;
+            Console.WriteLine($"  TxHold : {m.HoldReasonSummary}");
+        }
+        else
+        {
+            Console.ForegroundColor = ConsoleColor.DarkGray;
+            Console.WriteLine("  TxHold : None");
+        }
+        Console.ResetColor();
+    }
+
+    private static void WriteSignalFlag(string name, bool active, ConsoleColor warnColor = ConsoleColor.Green)
+    {
+        Console.ForegroundColor = active ? warnColor : ConsoleColor.DarkGray;
+        Console.Write($"{(active ? "●" : "○")}{name}  ");
     }
 
     public static void Success(string message)

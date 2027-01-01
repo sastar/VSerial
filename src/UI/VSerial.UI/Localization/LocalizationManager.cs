@@ -20,6 +20,7 @@ public static class LocalizationManager
     private const string ConfigFileName = "config.json";
     private const string LanguageResourceDictionaryKey = "CurrentLanguageDictionary";
 
+    private static readonly object DictionaryLock = new();
     private static readonly Dictionary<string, ResourceDictionary> LoadedDictionaries = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
@@ -216,18 +217,21 @@ public static class LocalizationManager
 
     private static ResourceDictionary GetOrCreateDictionary(string code)
     {
-        if (LoadedDictionaries.TryGetValue(code, out var cached))
+        lock (DictionaryLock)
         {
-            return cached;
+            if (LoadedDictionaries.TryGetValue(code, out var cached))
+            {
+                return cached;
+            }
+
+            string asmName = typeof(LocalizationManager).Assembly.GetName().Name ?? "vserial-gui";
+            var uri = new Uri($"/{asmName};component/Localization/Strings.{code}.xaml", UriKind.Relative);
+            var dict = (ResourceDictionary)Application.LoadComponent(uri);
+            dict[LanguageResourceDictionaryKey] = code;
+
+            LoadedDictionaries[code] = dict;
+            return dict;
         }
-
-        string asmName = typeof(LocalizationManager).Assembly.GetName().Name ?? "vserial-gui";
-        var uri = new Uri($"/{asmName};component/Localization/Strings.{code}.xaml", UriKind.Relative);
-        var dict = (ResourceDictionary)Application.LoadComponent(uri);
-        dict[LanguageResourceDictionaryKey] = code;
-
-        LoadedDictionaries[code] = dict;
-        return dict;
     }
 
     private static string MapInstallerLanguageCode(string rawInstallerLang)
@@ -292,8 +296,9 @@ public static class LocalizationManager
         return Path.Combine(vserialFolder, ConfigFileName);
     }
 
-    private static string? LoadUserPreference()
+    private static Dictionary<string, object> LoadConfigDictionary()
     {
+        var result = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
         try
         {
             string path = GetConfigFilePath();
@@ -301,31 +306,33 @@ public static class LocalizationManager
             {
                 string json = File.ReadAllText(path);
                 using var doc = JsonDocument.Parse(json);
-                if (doc.RootElement.TryGetProperty("Language", out var langProp))
+                foreach (var prop in doc.RootElement.EnumerateObject())
                 {
-                    return langProp.GetString();
+                    if (prop.Value.ValueKind == JsonValueKind.String)
+                    {
+                        result[prop.Name] = prop.Value.GetString() ?? string.Empty;
+                    }
+                    else if (prop.Value.ValueKind == JsonValueKind.Number && prop.Value.TryGetInt32(out int intVal))
+                    {
+                        result[prop.Name] = intVal;
+                    }
                 }
             }
         }
         catch
         {
-            // 读取异常忽略
+            // 读取异常安全忽略
         }
 
-        return null;
+        return result;
     }
 
-    private static void SaveUserPreference(string languageCode)
+    private static void SaveConfigDictionary(Dictionary<string, object> data)
     {
         try
         {
+            data["LastUpdated"] = DateTime.UtcNow.ToString("o");
             string path = GetConfigFilePath();
-            var data = new Dictionary<string, object>
-            {
-                ["Language"] = languageCode,
-                ["LastUpdated"] = DateTime.UtcNow.ToString("o")
-            };
-
             string json = JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true });
             File.WriteAllText(path, json);
         }
@@ -333,5 +340,42 @@ public static class LocalizationManager
         {
             // 写入异常不阻断运行
         }
+    }
+
+    private static string? LoadUserPreference()
+    {
+        var data = LoadConfigDictionary();
+        return data.TryGetValue("Language", out var val) ? val?.ToString() : null;
+    }
+
+    private static void SaveUserPreference(string languageCode)
+    {
+        var data = LoadConfigDictionary();
+        data["Language"] = languageCode;
+        SaveConfigDictionary(data);
+    }
+
+    /// <summary>
+    /// 读取用户保存的主题偏好（"Light" 或 "Dark"，默认 "Light"）
+    /// </summary>
+    public static string LoadThemePreference()
+    {
+        var data = LoadConfigDictionary();
+        if (data.TryGetValue("Theme", out var val) &&
+            string.Equals(val?.ToString(), "Dark", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Dark";
+        }
+        return "Light";
+    }
+
+    /// <summary>
+    /// 持久化保存用户主题偏好，不覆盖已有语言等设置
+    /// </summary>
+    public static void SaveThemePreference(string theme)
+    {
+        var data = LoadConfigDictionary();
+        data["Theme"] = string.Equals(theme, "Dark", StringComparison.OrdinalIgnoreCase) ? "Dark" : "Light";
+        SaveConfigDictionary(data);
     }
 }

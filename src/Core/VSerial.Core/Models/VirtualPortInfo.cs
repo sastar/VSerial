@@ -21,6 +21,11 @@ public class VirtualPortInfo
     public PortRole Role { get; set; } = PortRole.RoleA;
 
     /// <summary>
+    /// 所属通道拓扑类型
+    /// </summary>
+    public ChannelType ChannelType { get; set; } = ChannelType.Pair;
+
+    /// <summary>
     /// Windows PnP 设备实例 ID (Device Instance ID)
     /// </summary>
     public string InstanceId { get; set; } = string.Empty;
@@ -31,9 +36,39 @@ public class VirtualPortInfo
     public bool IsStarted { get; set; }
 
     /// <summary>
+    /// Windows 设备管理器主动禁用问题码 (CM_PROB_DISABLED)
+    /// </summary>
+    public const uint ProblemCodeDisabled = 22;
+
+    /// <summary>
     /// Windows 设备管理器问题代码 (若正常运行则为 0)
     /// </summary>
     public uint ProblemCode { get; set; }
+
+    /// <summary>
+    /// 设备是否被用户主动禁用 (CM_PROB_DISABLED = 22)
+    /// </summary>
+    public bool IsDisabled => !IsStarted && ProblemCode == ProblemCodeDisabled;
+
+    /// <summary>
+    /// 是否开启严格波特率仿真限速
+    /// </summary>
+    public bool EmulateBaudRate { get; set; }
+
+    /// <summary>
+    /// 若当前虚拟端口作为 Split/Join 的内部桥接端，记录其绑定的真实物理串口名称（如 COM3）
+    /// </summary>
+    public string? PhysicalPortName { get; set; }
+
+    /// <summary>
+    /// 是否为内部物理串口桥接节点
+    /// </summary>
+    public bool IsPhysicalBridge => !string.IsNullOrWhiteSpace(PhysicalPortName);
+
+    /// <summary>
+    /// 拓扑卡片中展示的端口名称（物理桥接节点直接显示真实物理端口名，隐藏内部 COM250 等编号）
+    /// </summary>
+    public string TopologyDisplayName => IsPhysicalBridge ? PhysicalPortName! : PortName;
 
     /// <summary>
     /// 人性化的端口运行状态中文描述
@@ -52,6 +87,7 @@ public class VirtualPortInfo
                 1 => "设备未正确配置 (Code 1)",
                 10 => "设备无法启动 (Code 10: 驱动可能未签名或加载失败)",
                 18 => "请为此设备重新安装驱动程序 (Code 18)",
+                ProblemCodeDisabled => "已禁用",
                 28 => "未安装驱动程序 (Code 28)",
                 31 => "驱动程序无法正常工作 (Code 31)",
                 39 => "Windows 无法加载驱动程序 (Code 39: 驱动文件可能丢失或签名无效)",

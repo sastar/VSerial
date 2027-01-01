@@ -75,4 +75,29 @@ public static class SystemPortDetector
 
         return ports;
     }
+
+    /// <summary>
+    /// 获取系统中除已知虚拟串口之外的真实物理串口列表（按 COM 编号升序）
+    /// </summary>
+    public static List<string> GetPhysicalPorts(ISet<string> virtualPorts)
+    {
+        var active = GetSystemActivePorts();
+        var result = new List<(int num, string name)>();
+
+        foreach (var port in active)
+        {
+            if (virtualPorts.Contains(port))
+            {
+                continue;
+            }
+
+            if (IsValidPortName(port, out int num))
+            {
+                result.Add((num, NormalizePortName(port)));
+            }
+        }
+
+        result.Sort((a, b) => a.num.CompareTo(b.num));
+        return result.ConvertAll(x => x.name);
+    }
 }

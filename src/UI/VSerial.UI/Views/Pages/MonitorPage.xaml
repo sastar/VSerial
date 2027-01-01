@@ -1,0 +1,119 @@
+<UserControl x:Class="VSerial.UI.Views.Pages.MonitorPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+    <Grid Margin="20,16,20,12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <DockPanel Grid.Row="0" Margin="0,0,0,14">
+            <ui:Button DockPanel.Dock="Right"
+                       Icon="{ui:SymbolIcon ArrowClockwise24}"
+                       Content="{DynamicResource Btn_Refresh}"
+                       Command="{Binding RefreshCommand}"
+                       VerticalAlignment="Center" />
+            <StackPanel>
+                <TextBlock Text="{DynamicResource Nav_Monitor}"
+                           FontSize="22"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                <TextBlock Text="{DynamicResource Page_Monitor_Subtitle}"
+                           FontSize="12.5"
+                           Margin="0,4,0,0"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+        </DockPanel>
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <Grid>
+                <ItemsControl ItemsSource="{Binding AllPortMetrics}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <ui:Card Width="320" Margin="0,0,12,12" Padding="16,14">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,10">
+                                        <Border DockPanel.Dock="Right" CornerRadius="10" Padding="8,2" Background="{DynamicResource ControlFillColorSecondaryBrush}">
+                                            <TextBlock FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Text" Value="{DynamicResource Monitor_StateIdle}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsOpen}" Value="True"><Setter Property="Text" Value="{DynamicResource Monitor_StateOpen}" /></DataTrigger>
+                                                            <DataTrigger Binding="{Binding IsAvailable}" Value="False"><Setter Property="Text" Value="{DynamicResource Monitor_StateOffline}" /></DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Border>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <ui:SymbolIcon Symbol="UsbPlug24" FontSize="18" Foreground="{DynamicResource SystemAccentColorPrimaryBrush}" Margin="0,0,8,0" />
+                                            <TextBlock Text="{Binding PortName}" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                        </StackPanel>
+                                    </DockPanel>
+
+                                    <TextBlock Text="{Binding LineFormat}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8" />
+
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="{DynamicResource Monitor_RxLabel}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            <TextBlock Text="{Binding RxBytesTotal, StringFormat='{}{0} B'}" FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                            <TextBlock Text="{Binding RxRateDisplay}" FontSize="11" Foreground="#10B981" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1">
+                                            <TextBlock Text="{DynamicResource Monitor_TxLabel}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            <TextBlock Text="{Binding TxBytesTotal, StringFormat='{}{0} B'}" FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                            <TextBlock Text="{Binding TxRateDisplay}" FontSize="11" Foreground="#3B82F6" />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <TextBlock FontSize="11.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8">
+                                        <Run Text="{DynamicResource Monitor_RxQueueLabel}" />: <Run Text="{Binding RxQueueUsed, Mode=OneWay}" FontWeight="SemiBold" /> B
+                                        <Run Text="  ·  " />
+                                        <Run Text="{DynamicResource Monitor_PendingTxLabel}" />: <Run Text="{Binding PendingWrites, Mode=OneWay}" FontWeight="SemiBold" />
+                                    </TextBlock>
+
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,10,0"><Ellipse Width="8" Height="8" Margin="0,0,4,0"><Ellipse.Style><Style TargetType="Ellipse"><Setter Property="Fill" Value="#94A3B8"/><Style.Triggers><DataTrigger Binding="{Binding IsRtsOn}" Value="True"><Setter Property="Fill" Value="#10B981"/></DataTrigger></Style.Triggers></Style></Ellipse.Style></Ellipse><TextBlock Text="RTS" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,10,0"><Ellipse Width="8" Height="8" Margin="0,0,4,0"><Ellipse.Style><Style TargetType="Ellipse"><Setter Property="Fill" Value="#94A3B8"/><Style.Triggers><DataTrigger Binding="{Binding IsCtsOn}" Value="True"><Setter Property="Fill" Value="#10B981"/></DataTrigger></Style.Triggers></Style></Ellipse.Style></Ellipse><TextBlock Text="CTS" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,10,0"><Ellipse Width="8" Height="8" Margin="0,0,4,0"><Ellipse.Style><Style TargetType="Ellipse"><Setter Property="Fill" Value="#94A3B8"/><Style.Triggers><DataTrigger Binding="{Binding IsDtrOn}" Value="True"><Setter Property="Fill" Value="#10B981"/></DataTrigger></Style.Triggers></Style></Ellipse.Style></Ellipse><TextBlock Text="DTR" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,10,0"><Ellipse Width="8" Height="8" Margin="0,0,4,0"><Ellipse.Style><Style TargetType="Ellipse"><Setter Property="Fill" Value="#94A3B8"/><Style.Triggers><DataTrigger Binding="{Binding IsDsrOn}" Value="True"><Setter Property="Fill" Value="#10B981"/></DataTrigger></Style.Triggers></Style></Ellipse.Style></Ellipse><TextBlock Text="DSR" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,10,0"><Ellipse Width="8" Height="8" Margin="0,0,4,0"><Ellipse.Style><Style TargetType="Ellipse"><Setter Property="Fill" Value="#94A3B8"/><Style.Triggers><DataTrigger Binding="{Binding IsDcdOn}" Value="True"><Setter Property="Fill" Value="#10B981"/></DataTrigger></Style.Triggers></Style></Ellipse.Style></Ellipse><TextBlock Text="DCD" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></StackPanel>
+                                        <StackPanel Orientation="Horizontal"><Ellipse Width="8" Height="8" Margin="0,0,4,0"><Ellipse.Style><Style TargetType="Ellipse"><Setter Property="Fill" Value="#94A3B8"/><Style.Triggers><DataTrigger Binding="{Binding IsBreakOn}" Value="True"><Setter Property="Fill" Value="#EF4444"/></DataTrigger></Style.Triggers></Style></Ellipse.Style></Ellipse><TextBlock Text="BRK" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></StackPanel>
+                                    </StackPanel>
+
+                                    <TextBlock Text="{Binding HoldReasonSummary, StringFormat='HOLD: {0}'}"
+                                               FontSize="11"
+                                               FontWeight="Bold"
+                                               Foreground="#D97706"
+                                               Visibility="{Binding IsTxHeld, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                </StackPanel>
+                            </ui:Card>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <StackPanel VerticalAlignment="Center"
+                            HorizontalAlignment="Center"
+                            Margin="0,80,0,0"
+                            Visibility="{Binding IsMonitorEmpty, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <ui:SymbolIcon Symbol="Pulse24" FontSize="42" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,10" />
+                    <TextBlock Text="{DynamicResource Page_Monitor_Empty}"
+                               FontSize="13.5"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               HorizontalAlignment="Center" />
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

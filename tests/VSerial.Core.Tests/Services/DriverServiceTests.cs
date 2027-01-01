@@ -167,7 +167,31 @@ public class DriverServiceTests
         public Task<VirtualPortPair?> GetPairByIdAsync(int pairId, CancellationToken cancellationToken = default)
             => Task.FromResult(_pairs.FirstOrDefault(p => p.PairId == pairId));
 
-        public Task<VirtualPortPair> CreatePairAsync(int pairId, string portA, string portB, CancellationToken cancellationToken = default)
+        public Task<VirtualPortPair> CreatePairAsync(int pairId, string portA, string portB, bool emulateBaudRate = false, CancellationToken cancellationToken = default, IProgress<ChannelCreationProgress>? progress = null)
+            => throw new NotSupportedException();
+
+        public Task<VirtualPortPair> CreateChannelAsync(
+            int channelId,
+            ChannelType channelType,
+            IReadOnlyList<string> sourcePorts,
+            IReadOnlyList<string> targetPorts,
+            bool emulateBaudRate = false,
+            string? physicalPortName = null,
+            IReadOnlyList<string>? physicalPorts = null,
+            CancellationToken cancellationToken = default,
+            IProgress<ChannelCreationProgress>? progress = null)
+            => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<string>> GetPhysicalPortsAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
+
+        public Task SetPairEnabledAsync(int pairId, bool enabled, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task ExportProfileAsync(string filePath, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<int> ImportProfileAsync(string filePath, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
 
         public Task DeletePairAsync(int pairId, CancellationToken cancellationToken = default)

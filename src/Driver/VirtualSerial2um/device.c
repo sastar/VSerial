@@ -51,6 +51,7 @@ DeviceCreate(
     NTSTATUS                status;
     WDF_OBJECT_ATTRIBUTES   deviceAttributes;
     WDF_OBJECT_ATTRIBUTES   requestAttributes;
+    WDF_OBJECT_ATTRIBUTES   fileAttributes;
     WDFDEVICE               device;
     PDEVICE_CONTEXT         deviceContext;
     WDF_FILEOBJECT_CONFIG   fileConfig;
@@ -76,10 +77,15 @@ DeviceCreate(
                             EvtFileClose,
                             EvtFileCleanup);
 
+    // 为文件对象挂载上下文，用于区分只读监控通道与普通独占串口句柄
+    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(
+                            &fileAttributes,
+                            FILE_CONTEXT);
+
     WdfDeviceInitSetFileObjectConfig(
                             DeviceInit,
                             &fileConfig,
-                            WDF_NO_OBJECT_ATTRIBUTES);
+                            &fileAttributes);
 
     status = WdfDeviceCreate(&DeviceInit,
                             &deviceAttributes,
@@ -106,6 +112,19 @@ DeviceCreate(
 
     deviceContext->SpecialChars.XonChar      = 0x11;
     deviceContext->SpecialChars.XoffChar     = 0x13;
+
+    // 分配每端口独立接收环形缓冲区 (128KB)
+    deviceContext->RxRawBuffer = (PBYTE)HeapAlloc(
+        GetProcessHeap(),
+        HEAP_ZERO_MEMORY,
+        PAIR_BUFFER_SIZE
+    );
+    if (deviceContext->RxRawBuffer == NULL) {
+        Trace(TRACE_LEVEL_ERROR,
+            "Error: Failed to allocate per-device RxRawBuffer");
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    RingBufferInitialize(&deviceContext->RxBuffer, deviceContext->RxRawBuffer, PAIR_BUFFER_SIZE);
 
     *DeviceContext = deviceContext;
 
@@ -142,38 +161,28 @@ DeviceConfigure(
     errno_t                 errorNo;
     
     DECLARE_CONST_UNICODE_STRING(portName,          REG_VALUENAME_PORTNAME);
-    DECLARE_UNICODE_STRING_SIZE (comPort,           10);
+    DECLARE_CONST_UNICODE_STRING(bridgePortName,    L"BridgePortName");
+    DECLARE_CONST_UNICODE_STRING(pairIdValName,     L"PairId");
+    DECLARE_CONST_UNICODE_STRING(pairRoleValName,   L"PairRole");
+    DECLARE_CONST_UNICODE_STRING(channelTypeName,   L"ChannelType");
+    DECLARE_CONST_UNICODE_STRING(emulateBaudName,   L"EmulateBaudRate");
+    DECLARE_CONST_UNICODE_STRING(physicalPortName,  L"PhysicalPort");
+    DECLARE_UNICODE_STRING_SIZE (comPort,           32);
+    DECLARE_UNICODE_STRING_SIZE (physicalPortVal,   32);
     DECLARE_UNICODE_STRING_SIZE (symbolicLinkName,  SYMBOLIC_LINK_NAME_LENGTH);
+    ULONG                   pairId = 1;
+    ULONG                   pairRole = PAIR_ROLE_A;
+    ULONG                   channelType = CHANNEL_TYPE_PAIR;
+    ULONG                   emulateBaud = 0;
+    BOOLEAN                 isInternalBridge = FALSE;
 
 #ifdef _FAKE_MODEM
-    //
-    // Compiled as fake modem
-    //
     guid = (LPGUID) &GUID_DEVINTERFACE_MODEM;
 #else
-    //
-    // Compiled as virtual serial port
-    //
     guid = (LPGUID) &GUID_DEVINTERFACE_COMPORT;
 #endif
 
-    //
-    // Create device interface
-    //
-    status = WdfDeviceCreateDeviceInterface(
-                            device,
-                            guid,
-                            NULL);
-    if (!NT_SUCCESS(status)) {
-        Trace(TRACE_LEVEL_ERROR,
-            "Error: Cannot create device interface");
-        goto Exit;
-    }
-
-    //
-    // Read the COM port number from the registry, which has been automatically
-    // created by "MsPorts!PortsClassInstaller" if INF file says "Class=Ports"
-    //
+    // 先打开设备注册表键，判断是否属于无 COM 编号的内部物理桥接节点
     status = WdfDeviceOpenRegistryKey(
                             device,
                             PLUGPLAY_REGKEY_DEVICE,
@@ -186,25 +195,46 @@ DeviceConfigure(
         goto Exit;
     }
 
-    status = WdfRegistryQueryUnicodeString(
-                            key,
-                            &portName,
-                            NULL,
-                            &comPort);
-    if (!NT_SUCCESS(status)) {
-        Trace(TRACE_LEVEL_ERROR,
-            "Error: Failed to read PortName");
-        goto Exit;
+    // 优先读取 BridgePortName（内部桥接节点专用符号名，如 VSERIAL_BR_4_0）
+    if (NT_SUCCESS(WdfRegistryQueryUnicodeString(key, &bridgePortName, NULL, &comPort)) &&
+        comPort.Length > 0) {
+        isInternalBridge = TRUE;
+    } else {
+        status = WdfRegistryQueryUnicodeString(
+                                key,
+                                &portName,
+                                NULL,
+                                &comPort);
+        if (!NT_SUCCESS(status)) {
+            Trace(TRACE_LEVEL_ERROR,
+                "Error: Failed to read PortName or BridgePortName");
+            goto Exit;
+        }
     }
-        
-    DECLARE_CONST_UNICODE_STRING(pairIdValName,     L"PairId");
-    DECLARE_CONST_UNICODE_STRING(pairRoleValName,   L"PairRole");
-    ULONG                   pairId = 1;
-    ULONG                   pairRole = PAIR_ROLE_A;
 
-    // 读取配对 ID 与角色（若注册表中不存在则使用默认值）
+    // 仅普通虚拟串口注册 GUID_DEVINTERFACE_COMPORT，避免 Qt/VOFA+/串口助手枚举到内部桥接节点
+    if (!isInternalBridge) {
+        status = WdfDeviceCreateDeviceInterface(
+                                device,
+                                guid,
+                                NULL);
+        if (!NT_SUCCESS(status)) {
+            Trace(TRACE_LEVEL_ERROR,
+                "Error: Cannot create device interface");
+            goto Exit;
+        }
+    }
+
+    // 读取通道 ID、角色、拓扑类型、波特率仿真开关及物理桥接标记（缺省值兼容旧版）
     WdfRegistryQueryULong(key, &pairIdValName, &pairId);
     WdfRegistryQueryULong(key, &pairRoleValName, &pairRole);
+    WdfRegistryQueryULong(key, &channelTypeName, &channelType);
+    WdfRegistryQueryULong(key, &emulateBaudName, &emulateBaud);
+    if (NT_SUCCESS(WdfRegistryQueryUnicodeString(key, &physicalPortName, NULL, &physicalPortVal)) &&
+        physicalPortVal.Length > 0) {
+        isInternalBridge = TRUE;
+    }
+    DeviceContext->EmulateBaudRate = (emulateBaud != 0);
 
     wcsncpy_s(DeviceContext->PortName,
               sizeof(DeviceContext->PortName) / sizeof(WCHAR),
@@ -275,12 +305,30 @@ DeviceConfigure(
         goto Exit;
     }
 
-    status = DeviceWriteLegacyHardwareKey(
-                            DeviceContext->PdoName,
-                            comPort.Buffer,
-                            DeviceContext->Device);
-    if (NT_SUCCESS(status)) {
-        DeviceContext->CreatedLegacyHardwareKey = TRUE;
+    // 内部物理串口桥接节点不写入 DEVICEMAP\SERIALCOMM，避免暴露给第三方串口软件枚举列表
+    if (!isInternalBridge) {
+        status = DeviceWriteLegacyHardwareKey(
+                                DeviceContext->PdoName,
+                                comPort.Buffer,
+                                DeviceContext->Device);
+        if (NT_SUCCESS(status)) {
+            DeviceContext->CreatedLegacyHardwareKey = TRUE;
+        }
+    } else {
+        WDF_DEVICE_PNP_CAPABILITIES pnpCaps;
+        WDF_DEVICE_STATE deviceState;
+
+        WDF_DEVICE_PNP_CAPABILITIES_INIT(&pnpCaps);
+        pnpCaps.NoDisplayInUI = WdfTrue;
+        WdfDeviceSetPnpCapabilities(device, &pnpCaps);
+
+        WDF_DEVICE_STATE_INIT(&deviceState);
+        deviceState.DontDisplayInUI = WdfTrue;
+        WdfDeviceSetDeviceState(device, &deviceState);
+
+        Trace(TRACE_LEVEL_INFO,
+            "DeviceConfigure: Internal bridge node %ws (PhysicalPort=%ws), hidden from SERIALCOMM and Device Manager UI",
+            comPort.Buffer, physicalPortVal.Buffer);
     }
 
     status = QueueCreate(DeviceContext);
@@ -288,8 +336,8 @@ DeviceConfigure(
         goto Exit;
     }
 
-    // 注册设备至配对通道
-    status = PairManager_RegisterDevice(DeviceContext, pairId, pairRole);
+    // 注册设备至通用多端口通道管理器
+    status = PairManager_RegisterDevice(DeviceContext, pairId, pairRole, channelType);
     if (!NT_SUCCESS(status)) {
         Trace(TRACE_LEVEL_ERROR,
             "Error: PairManager_RegisterDevice failed 0x%x", status);
@@ -401,8 +449,12 @@ EvtDeviceCleanup(
     
     DECLARE_CONST_UNICODE_STRING(deviceSubkey, SERIAL_DEVICE_MAP);
 
-    // 从配对通道管理器中注销
+    // 从通用多端口通道管理器中注销并释放独立接收缓冲区
     PairManager_UnregisterDevice(deviceContext);
+    if (deviceContext->RxRawBuffer != NULL) {
+        HeapFree(GetProcessHeap(), 0, deviceContext->RxRawBuffer);
+        deviceContext->RxRawBuffer = NULL;
+    }
 
     if (deviceContext->CreatedLegacyHardwareKey == TRUE) {
     
@@ -508,6 +560,34 @@ GetTimeouts(
     *Timeouts = DeviceContext->Timeouts;
 }
 
+static
+BOOLEAN
+IsMonitorFileName(
+    _In_opt_ PUNICODE_STRING FileName
+    )
+{
+    const WCHAR kMonitorWithSlash[] = L"\\monitor";
+    const WCHAR kMonitorPlain[] = L"monitor";
+    USHORT charCount;
+
+    if (FileName == NULL || FileName->Buffer == NULL || FileName->Length == 0) {
+        return FALSE;
+    }
+
+    charCount = FileName->Length / sizeof(WCHAR);
+    if (charCount == (sizeof(kMonitorWithSlash) / sizeof(WCHAR) - 1) &&
+        _wcsnicmp(FileName->Buffer, kMonitorWithSlash, charCount) == 0) {
+        return TRUE;
+    }
+
+    if (charCount == (sizeof(kMonitorPlain) / sizeof(WCHAR) - 1) &&
+        _wcsnicmp(FileName->Buffer, kMonitorPlain, charCount) == 0) {
+        return TRUE;
+    }
+
+    return FALSE;
+}
+
 VOID
 EvtDeviceFileCreate(
     _In_  WDFDEVICE         Device,
@@ -516,6 +596,19 @@ EvtDeviceFileCreate(
     )
 {
     PDEVICE_CONTEXT deviceContext = GetDeviceContext(Device);
+    PFILE_CONTEXT fileContext = GetFileContext(FileObject);
+    PUNICODE_STRING fileName = WdfFileObjectGetFileName(FileObject);
+
+    // 识别只读监控子路径 (\\.\COMx\monitor)，不占用独占锁
+    if (IsMonitorFileName(fileName)) {
+        fileContext->IsMonitor = TRUE;
+        Trace(TRACE_LEVEL_INFO, "EvtDeviceFileCreate: Monitor handle opened for port %ws",
+              deviceContext->PortName);
+        WdfRequestComplete(Request, STATUS_SUCCESS);
+        return;
+    }
+
+    fileContext->IsMonitor = FALSE;
 
     // 原子独占控制：同一 COM 端口已被打开时，拒绝后续重复打开并返回 STATUS_ACCESS_DENIED
     if (InterlockedCompareExchange(&deviceContext->IsOpen, 1, 0) != 0) {
@@ -526,6 +619,8 @@ EvtDeviceFileCreate(
     }
 
     deviceContext->ActiveFileObject = FileObject;
+    deviceContext->LastPaceTickMs = GetTickCount64();
+    deviceContext->TxBitBudget = 0;
     Trace(TRACE_LEVEL_INFO, "EvtDeviceFileCreate: Port %ws opened exclusively by FileObject 0x%p",
           deviceContext->PortName, FileObject);
     WdfRequestComplete(Request, STATUS_SUCCESS);
@@ -538,10 +633,11 @@ EvtFileCleanup(
 {
     WDFDEVICE       device = WdfFileObjectGetDevice(FileObject);
     PDEVICE_CONTEXT deviceContext = GetDeviceContext(device);
+    PFILE_CONTEXT   fileContext = GetFileContext(FileObject);
     WDFREQUEST      req;
 
-    // 被独占拒绝的文件对象清理时不得影响当前活跃会话的队列和状态
-    if (deviceContext->ActiveFileObject != FileObject) {
+    // 监控句柄或被独占拒绝的文件对象清理时不得影响当前活跃会话
+    if (fileContext->IsMonitor || deviceContext->ActiveFileObject != FileObject) {
         return;
     }
 
@@ -564,7 +660,10 @@ EvtFileCleanup(
         }
     }
 
-    // 安全取消并完成挂在该队列上的未决写请求，并停止写超时定时器
+    // 安全取消并完成挂在该队列上的未决写请求，并停止写超时与波特率节流定时器
+    if (deviceContext->BaudPaceTimer != NULL) {
+        WdfTimerStop(deviceContext->BaudPaceTimer, FALSE);
+    }
     if (deviceContext->WriteTimeoutTimer != NULL) {
         WdfTimerStop(deviceContext->WriteTimeoutTimer, FALSE);
     }
@@ -590,6 +689,11 @@ EvtFileClose(
 {
     WDFDEVICE       device = WdfFileObjectGetDevice(FileObject);
     PDEVICE_CONTEXT deviceContext = GetDeviceContext(device);
+    PFILE_CONTEXT   fileContext = GetFileContext(FileObject);
+
+    if (fileContext->IsMonitor) {
+        return;
+    }
 
     // 仅当前持有独占权的文件对象关闭时，释放独占占用标志
     if (deviceContext->ActiveFileObject == FileObject) {

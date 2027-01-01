@@ -41,11 +41,13 @@
 
     <!-- Individual Port Status -->
     <system:String x:Key="Port_Running">Running OK</system:String>
+    <system:String x:Key="Port_Disabled">Disabled</system:String>
     <system:String x:Key="Port_ProblemCode">Error (Code {0})</system:String>
     <system:String x:Key="Port_Stopped">Stopped</system:String>
 
     <!-- Port Pair Status -->
     <system:String x:Key="Status_Normal">Ready</system:String>
+    <system:String x:Key="Status_Disabled">Disabled</system:String>
     <system:String x:Key="Status_DeviceProblem">Port Fault</system:String>
     <system:String x:Key="Status_Incomplete">Incomplete</system:String>
     <system:String x:Key="Status_Unknown">Unknown</system:String>
@@ -76,6 +78,113 @@
     <system:String x:Key="Create_PortBLabel">Port B (Role 1)</system:String>
     <system:String x:Key="Btn_Cancel">Cancel</system:String>
     <system:String x:Key="Btn_CreateNow">Create Now</system:String>
+    <system:String x:Key="Create_EmulateBaudLabel">Enable strict baudrate emulation (10 bits/byte pacing for Modbus RTU)</system:String>
+    <system:String x:Key="Create_EmulateBaudTip">Off uses full memory speed; On throttles transmissions to the configured baud rate.</system:String>
+
+    <!-- Toolbar & Monitor Panel -->
+    <system:String x:Key="Btn_ToggleEnable">Enable/Disable</system:String>
+    <system:String x:Key="Btn_EnablePair">Enable</system:String>
+    <system:String x:Key="Btn_DisablePair">Disable</system:String>
+    <system:String x:Key="Btn_ExportProfile">Export</system:String>
+    <system:String x:Key="Btn_ImportProfile">Import</system:String>
+    <system:String x:Key="Monitor_Title">Live Monitor</system:String>
+    <system:String x:Key="Monitor_StateOpen">Open</system:String>
+    <system:String x:Key="Monitor_StateIdle">Idle</system:String>
+    <system:String x:Key="Monitor_StateOffline">Unavailable</system:String>
+    <system:String x:Key="Monitor_RxLabel">RX</system:String>
+    <system:String x:Key="Monitor_TxLabel">TX</system:String>
+    <system:String x:Key="Monitor_HoldPrefix">Hold: </system:String>
+    <system:String x:Key="Monitor_BaudPace">Baud Pacing</system:String>
+    <system:String x:Key="Monitor_BaudPaceOn">Baud Pacing: ON</system:String>
+    <system:String x:Key="Monitor_BaudPaceOff">Baud Pacing: OFF</system:String>
+    <system:String x:Key="Badge_BaudPaceOn">Baud Pacing ON</system:String>
+    <system:String x:Key="Msg_BaudPaceEnabled">Enabled baud pacing for {0}</system:String>
+    <system:String x:Key="Msg_BaudPaceDisabled">Disabled baud pacing for {0}</system:String>
+    <system:String x:Key="Msg_ExportSuccess">Profile exported successfully to: {0}</system:String>
+    <system:String x:Key="Msg_ExportFailed">Failed to export profile: {0}</system:String>
+    <system:String x:Key="Msg_ImportSuccess">Successfully imported and created {0} port pair(s).</system:String>
+    <system:String x:Key="Msg_ImportFailed">Failed to import profile: {0}</system:String>
+    <system:String x:Key="Msg_ToggleEnableFailed">Failed to toggle port pair state: {0}</system:String>
+
+    <!-- Navigation & Fluent Pages -->
+    <system:String x:Key="Nav_Ports">Port Pairs</system:String>
+    <system:String x:Key="Nav_Monitor">Live Monitor</system:String>
+    <system:String x:Key="Nav_Driver">Driver</system:String>
+    <system:String x:Key="Nav_Settings">Settings</system:String>
+
+    <system:String x:Key="Page_Ports_Subtitle">Create, toggle, import/export, and manage virtual COM port pairs</system:String>
+    <system:String x:Key="Page_Monitor_Subtitle">Non-intrusive real-time status, throughput, and signal lines for all ports</system:String>
+    <system:String x:Key="Page_Monitor_Empty">No virtual COM ports to monitor. Create a port pair in Port Pairs first.</system:String>
+    <system:String x:Key="Page_Driver_Subtitle">Inspect real Windows DriverStore state and manage UMDF 2.0 driver lifecycle</system:String>
+    <system:String x:Key="Page_Settings_Subtitle">Customize theme appearance, display language, and monitor polling interval</system:String>
+
+    <system:String x:Key="Driver_Card_Status">Operational Status</system:String>
+    <system:String x:Key="Driver_Card_InfPath">INF Package Path</system:String>
+    <system:String x:Key="Driver_Card_ActivePairs">Active Port Pairs</system:String>
+    <system:String x:Key="Driver_Card_Actions">Driver Lifecycle</system:String>
+    <system:String x:Key="Driver_Card_Tip">Installing or repairing the driver requires administrator privileges. Enable test signing with bcdedit /set testsigning on if needed.</system:String>
+
+    <system:String x:Key="Monitor_RxQueueLabel">RX Queue</system:String>
+    <system:String x:Key="Monitor_PendingTxLabel">Pending TX</system:String>
+
+    <system:String x:Key="Settings_Appearance">Appearance</system:String>
+    <system:String x:Key="Settings_DarkMode">Dark Mode</system:String>
+    <system:String x:Key="Settings_DarkMode_Desc">Switch between Light and Dark Fluent themes and save preference automatically</system:String>
+    <system:String x:Key="Settings_Language">Language</system:String>
+    <system:String x:Key="Settings_Language_Desc">Hot-switch between English and Simplified Chinese</system:String>
+    <system:String x:Key="Settings_PollInterval">Monitor Interval</system:String>
+    <system:String x:Key="Settings_PollInterval_Desc">Polling interval for live metrics in milliseconds</system:String>
+    <system:String x:Key="Settings_About">About VSerial</system:String>
+    <system:String x:Key="Settings_About_Desc">Virtual COM port pair system powered by Windows UMDF 2.0</system:String>
+
+    <!-- Master-Detail Channel View -->
+    <system:String x:Key="Ports_ChannelListTitle">Channels</system:String>
+    <system:String x:Key="Ports_TopologyTitle">Topology</system:String>
+    <system:String x:Key="Ports_MemberMonitorTitle">Member Port Metrics</system:String>
+    <system:String x:Key="Ports_SelectChannelTip">Select a channel on the left to inspect topology and live metrics</system:String>
+    <system:String x:Key="Badge_PairType">PAIR</system:String>
+    <system:String x:Key="Topology_NullModem">Null-Modem</system:String>
+    <system:String x:Key="Topology_Loopback">Self Loopback</system:String>
+    <system:String x:Key="Topology_Split">1→N Split Broadcast</system:String>
+    <system:String x:Key="Topology_Join">N→1 Multi-Port Join</system:String>
+    <system:String x:Key="Topology_Bundle">N↔N Shared Bus</system:String>
+    <system:String x:Key="Create_ChannelTypeLabel">Channel Topology:</system:String>
+    <system:String x:Key="Create_Mode_Pair">Pair (1↔1)</system:String>
+    <system:String x:Key="Create_Mode_Split">Split (1→N)</system:String>
+    <system:String x:Key="Create_Mode_Join">Join (N→1)</system:String>
+    <system:String x:Key="Create_Mode_Loopback">Loopback</system:String>
+    <system:String x:Key="Create_Mode_Bundle">Bundle (N↔N)</system:String>
+    <system:String x:Key="Create_Tip_Loopback">Creates a single self-loopback COM port where transmitted data immediately returns to its own receive queue.</system:String>
+    <system:String x:Key="Create_Tip_Split">Broadcasts data from 1 source port to multiple target ports; any target can also reply to the source.</system:String>
+    <system:String x:Key="Create_Tip_Join">Aggregates multiple source ports into 1 target port; replies from the target are sent to open sources.</system:String>
+    <system:String x:Key="Create_Tip_Bundle">Creates a shared virtual serial bus where any member broadcasts to all other open members.</system:String>
+    <system:String x:Key="Create_ExtraTargetsLabel">Target Ports (comma-separated, e.g. COM11, COM12)</system:String>
+    <system:String x:Key="Create_ExtraSourcesLabel">Source Ports (comma-separated, e.g. COM10, COM11)</system:String>
+    <system:String x:Key="Create_BundlePortsLabel">Bus Member Ports (comma-separated, at least 2)</system:String>
+    <system:String x:Key="Create_SourceSingleLabel">Source Port</system:String>
+    <system:String x:Key="Create_TargetSingleLabel">Target Port</system:String>
+    <system:String x:Key="Create_LoopbackPortLabel">Loopback Port</system:String>
+    <system:String x:Key="Create_SplitTargetsTitle">Target Ports (1→N)</system:String>
+    <system:String x:Key="Create_JoinSourcesTitle">Source Ports (N→1)</system:String>
+    <system:String x:Key="Create_BundleMembersTitle">Bus Member Ports (N↔N)</system:String>
+    <system:String x:Key="Btn_AddTargetPort">Add Target Port</system:String>
+    <system:String x:Key="Btn_AddSourcePort">Add Source Port</system:String>
+    <system:String x:Key="Btn_AddBusPort">Add Bus Member</system:String>
+    <system:String x:Key="Create_UsePhysicalPort">Bind a real hardware COM port (requires VSerial or bridge daemon running)</system:String>
+    <system:String x:Key="Create_PhysicalPortSelect">Physical Port</system:String>
+    <system:String x:Key="Create_NoPhysicalPortTip">No physical COM port detected; you can type one manually (e.g. COM3)</system:String>
+    <system:String x:Key="Badge_HardwareBridge">HW Bridge</system:String>
+    <system:String x:Key="Bridge_Running">Bridge Running</system:String>
+    <system:String x:Key="Bridge_Stopped">Bridge Stopped</system:String>
+    <system:String x:Key="Btn_StartBridge">Start Bridge</system:String>
+    <system:String x:Key="Btn_StopBridge">Stop Bridge</system:String>
+    <system:String x:Key="Msg_BridgeStarted">Started hardware bridge: {0}</system:String>
+    <system:String x:Key="Msg_BridgeStopped">Stopped hardware bridge: {0}</system:String>
+    <system:String x:Key="Msg_BridgeFailed">Hardware bridge failed: {0}</system:String>
+    <system:String x:Key="Val_MultiPortMinCount">This topology requires at least {0} valid COM port(s).</system:String>
+    <system:String x:Key="Val_PortDuplicate">Duplicate port name '{0}' in channel.</system:String>
+    <system:String x:Key="Msg_CreatingChannel">Creating {0} virtual serial channel [ID {1}]...</system:String>
+    <system:String x:Key="Msg_CreateChannelSuccess">Created {0} channel: {1}</system:String>
 
     <!-- Form Validation Messages -->
     <system:String x:Key="Val_PortEmpty">Port A and Port B names cannot be empty.</system:String>
@@ -114,5 +223,14 @@
     <system:String x:Key="Msg_UninstallingDriver">Cascading removal of virtual devices and driver package...</system:String>
     <system:String x:Key="Msg_DriverUninstallSuccess">Virtual serial driver package and all associated hardware devices have been completely uninstalled.</system:String>
     <system:String x:Key="Msg_DriverUninstallFailed">Driver uninstallation failed: {0}</system:String>
+
+    <!-- Channel Creation Progress -->
+    <system:String x:Key="Progress_StepFormat">Step {0}/{1} · {2}</system:String>
+    <system:String x:Key="Progress_Validating">Validating port and channel conflicts...</system:String>
+    <system:String x:Key="Progress_CreatingNode">Registering and installing device node {0}...</system:String>
+    <system:String x:Key="Progress_FallbackDriverUpdate">Running PnP driver update fallback...</system:String>
+    <system:String x:Key="Progress_ApplyingNames">Applying friendly device names...</system:String>
+    <system:String x:Key="Progress_WaitingReady">Waiting for Windows UMDF driver to start...</system:String>
+    <system:String x:Key="Progress_Completed">Channel ready, refreshing list...</system:String>
 
 </ResourceDictionary>

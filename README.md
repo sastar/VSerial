@@ -10,7 +10,7 @@ Virtual COM port pair system for Windows 10 and 11, built on UMDF 2.0.
 [![Driver](https://img.shields.io/badge/driver-UMDF%202.0-blue.svg)](https://learn.microsoft.com/en-us/windows-hardware/drivers/wdf/overview-of-the-umdf)
 [![Framework](https://img.shields.io/badge/.NET-8.0-512BD4.svg?logo=dotnet)](https://dotnet.microsoft.com/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v2.1.0-orange.svg)](https://github.com/sastar/VSerial/releases)
+[![Release](https://img.shields.io/badge/release-v2.3.1-orange.svg)](https://github.com/sastar/VSerial/releases)
 
 [English](README.md) | [简体中文](README_zh.md)
 
@@ -50,7 +50,10 @@ VSerial addresses these issues by using Microsoft's **User-Mode Driver Framework
 - **128 KB Ring Buffer with Write Backpressure**: Bi-directional ring buffer with a FIFO pending write queue and write timeout support to prevent silent data loss under burst transfers.
 - **Crash-Resistant**: Runs under UMDF 2.0 in user space; cannot crash the Windows kernel.
 - **Dynamic Device Management**: Add, query, and remove ports at runtime via Windows SetupAPI and CfgMgr32, with real Windows DriverStore installation status detection.
-- **Management Options**: WPF desktop interface (with English/Chinese hot-switch localization, row-level delete, and real-time Pair ID / port conflict validation) and scriptable console CLI.
+- **Management Options**: WPF desktop interface (with English/Chinese hot-switch localization, live monitor panel, enable/disable toggle, JSON profile export/import, row-level delete, and real-time Pair ID / port conflict validation) and scriptable console CLI.
+- **Live Port Monitoring & Baudrate Emulation**: Non-intrusive read-only monitor channel (`\\.\COMx\monitor`) reporting open state, frame format, RX/TX byte counters and live rates, `RTS`/`CTS`/`DTR`/`DSR`/`DCD`/`BRK` indicators, and hold reasons; optional strict baudrate pacing (10 bits/byte token bucket) for timing-sensitive protocols like Modbus RTU.
+- **Multi-Topology Virtual Routing**: General UMDF 2.0 router supporting `Pair` (`1↔1`), `Loopback` (self-loop), `Split` (`1→N` broadcast), `Join` (`N→1` aggregation), and `Bundle` (`N↔N` shared bus) with up to 16 member ports per channel.
+- **Hardware COM Port Bridging**: Asynchronous overlapped bridge engine (`HardwarePortBridgeService`) allowing `Split` to share 1 real hardware COM port across multiple apps and `Join` to aggregate multiple hardware COM ports into 1 virtual COM port, with automatic baudrate/frame-format sync.
 
 ---
 
@@ -68,8 +71,8 @@ VSerial addresses these issues by using Microsoft's **User-Mode Driver Framework
 
 Download the release packages from [Releases](https://github.com/sastar/VSerial/releases):
 
-- **Installer** (`VSerial-Setup-v2.1.0-x64.exe`): Installs the driver, desktop app, and configures system `PATH`.
-- **Portable** (`VSerial-v2.1.0-Portable-x64.zip`): Extract-and-run standalone package (requires .NET 8.0 Desktop Runtime).
+- **Installer** (`VSerial-Setup-v2.3.1-x64.exe`): Installs the driver, desktop app, and configures system `PATH`.
+- **Portable** (`VSerial-v2.3.1-Portable-x64.zip`): Extract-and-run standalone package (requires .NET 8.0 Desktop Runtime).
 
 ---
 
@@ -87,8 +90,13 @@ vserial.exe driver uninstall
 
 ### Add a port pair
 ```cmd
-# Standard command
+# Standard command (add --emulate-baud for strict baudrate pacing)
 vserial.exe pair add --id 1 --portA COM10 --portB COM11
+vserial.exe pair add --id 2 --portA COM12 --portB COM13 --emulate-baud
+
+# Enable / disable an existing pair without deleting it
+vserial.exe pair enable --id 1
+vserial.exe pair disable --id 1
 
 # Shortcut (auto-assigns Pair ID)
 vserial.exe create COM10 COM11
@@ -114,12 +122,42 @@ vserial.exe pair remove --all
 vserial.exe delete all
 ```
 
+### Multi-topology channels & hardware bridge
+```cmd
+# Self-loopback port
+vserial.exe loopback COM30
+
+# 1->N Split broadcast (add --physical to share a real hardware port)
+vserial.exe split COM40 COM41 COM42
+vserial.exe split COM3 COM10 COM11 --physical
+
+# N->1 Join aggregation (add --physical to aggregate multiple hardware ports)
+vserial.exe join COM50 COM51 --to COM52
+vserial.exe join COM3 COM4 --to COM10 --physical
+
+# N<->N Shared bus
+vserial.exe bundle COM60 COM61 COM62
+
+# Run foreground bridge daemon for a hardware-backed channel
+vserial.exe bridge --id 2
+```
+
+### Live monitor & profile backup
+```cmd
+# Live monitor port status, rates, and signal lines (500ms refresh)
+vserial.exe monitor COM10
+
+# Export / import port pairs configuration (JSON)
+vserial.exe export pairs.json
+vserial.exe import pairs.json
+```
+
 ---
 
 ## Testing
 
 ### .NET Unit Tests
-Run unit tests for `VSerial.Core` (71 tests) and `VSerial.UI` ViewModels (18 tests):
+Run unit tests for `VSerial.Core` (94 tests) and `VSerial.UI` ViewModels (36 tests):
 
 ```powershell
 dotnet test tests\VSerial.Core.Tests\VSerial.Core.Tests.csproj
@@ -140,10 +178,16 @@ The script verifies:
 - RTS/CTS and DTR/DSR flow control state transitions
 - Hardware (RTS/CTS) and software (XON/XOFF) flow control blocking and recovery
 - 256 KB write backpressure (zero loss), dual-port `rtscts` auto-readiness, and `BREAK` pause / `CE_BREAK` reporting
+- Non-intrusive `\\.\COMx\monitor` concurrent metrics polling and 9600 bps strict baudrate pacing timing verification
 
 GUI/Qt compatibility and exclusive access can be verified with:
 ```bash
 python tests/test_gui_compatibility.py COM10
+```
+
+Throughput and round-trip latency benchmarking can be run with:
+```bash
+python tests/benchmark_vserial.py --portA COM10 --portB COM11
 ```
 
 ---

@@ -36,6 +36,15 @@ public static partial class NativeMethods
     );
 
     /// <summary>
+    /// 从指定注册表项中删除指定名称的值 (RegDeleteValueW)
+    /// </summary>
+    [DllImport(ADVAPI32_LIB, CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern uint RegDeleteValueW(
+        SafeRegistryHandle hKey,
+        string lpValueName
+    );
+
+    /// <summary>
     /// 关闭指定注册表项的句柄 (RegCloseKey)
     /// </summary>
     [DllImport(ADVAPI32_LIB, SetLastError = true)]
