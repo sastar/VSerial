@@ -361,7 +361,7 @@
       <div class="faq-grid">
         <div class="card faq">
           <h3><span class="en">Does VSerial require Test Signing mode?</span><span class="zh">安装 VSerial 需要开启测试签名模式吗？</span></h3>
-          <p><span class="en">Yes. Because VSerial is an open-source UMDF 2.0 driver without a paid commercial EV certificate, run <code>bcdedit /set testsigning on</code> as Administrator and reboot once before installing the driver.</span><span class="zh">需要。由于项目为开源驱动（未购买商业 EV 证书），首次安装前请以管理员身份执行 <code>bcdedit /set testsigning on</code> 并重启电脑。</span></p>
+          <p><span class="en">Usually <strong>no</strong>. Because VSerial is a UMDF 2.0 user-mode driver (running inside <code>WUDFHost.exe</code> rather than the kernel), the installer imports its certificate into LocalMachine Root &amp; TrustedPublisher automatically—no <code>testsigning</code> watermark required. Only on systems with strict enterprise/security policies blocking self-signed UMDF packages would <code>bcdedit /set testsigning on</code> be needed as a fallback.</span><span class="zh">常规环境下<strong>不需要</strong>。VSerial 是 UMDF 2.0 用户态驱动（运行在 <code>WUDFHost.exe</code> 而非内核态），安装程序会自动将证书导入本机「受信任的根证书颁发机构」与「受信任的发布者」，无需开启 <code>testsigning</code> 测试模式水印。仅在极少数受严格企业/安全策略拦截的机器上，才需作为兜底执行 <code>bcdedit /set testsigning on</code>。</span></p>
         </div>
         <div class="card faq">
           <h3><span class="en">Do physical bridges keep running after closing the GUI?</span><span class="zh">关闭桌面界面后，物理串口桥接会断开吗？</span></h3>
