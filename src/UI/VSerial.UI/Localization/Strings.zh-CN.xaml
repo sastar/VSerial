@@ -27,7 +27,7 @@
     <system:String x:Key="Btn_DeleteAll">清空全部</system:String>
     <system:String x:Key="Btn_InstallDriver">安装/修复驱动</system:String>
     <system:String x:Key="Btn_UninstallDriver">卸载驱动</system:String>
-    <system:String x:Key="Tip_InstallDriver">安装驱动测试签名证书并将驱动预注入至系统 DriverStore</system:String>
+    <system:String x:Key="Tip_InstallDriver">导入本地驱动证书并将 UMDF 2.0 驱动预注入至系统 DriverStore</system:String>
     <system:String x:Key="Tip_UninstallDriver">彻底卸载虚拟串口驱动及相关联的全部设备</system:String>
 
     <!-- DataGrid Columns -->
@@ -122,7 +122,7 @@
     <system:String x:Key="Driver_Card_InfPath">INF 描述文件</system:String>
     <system:String x:Key="Driver_Card_ActivePairs">已绑定端口对</system:String>
     <system:String x:Key="Driver_Card_Actions">驱动生命周期管理</system:String>
-    <system:String x:Key="Driver_Card_Tip">安装或修复驱动需要管理员权限；若系统未开启测试签名模式，请先执行 bcdedit /set testsigning on 并重启。</system:String>
+    <system:String x:Key="Driver_Card_Tip">安装或修复驱动需要管理员权限，程序会自动导入本地驱动证书并注册至 Windows DriverStore，常规环境下无需开启测试签名模式。</system:String>
 
     <system:String x:Key="Monitor_RxQueueLabel">接收队列</system:String>
     <system:String x:Key="Monitor_PendingTxLabel">挂起写请求</system:String>
@@ -217,7 +217,7 @@
     <system:String x:Key="Msg_DeleteAllSuccess">已成功清空所有虚拟串口。</system:String>
     <system:String x:Key="Msg_DeleteAllFailed">清空失败: {0}</system:String>
     <system:String x:Key="Msg_InstallingDriver">正在安装驱动证书并预安装驱动至 DriverStore...</system:String>
-    <system:String x:Key="Msg_DriverInstallSuccess">虚拟串口驱动与测试根证书已成功注册并安装到 Windows DriverStore！</system:String>
+    <system:String x:Key="Msg_DriverInstallSuccess">虚拟串口驱动与本地签名证书已成功注册并安装到 Windows DriverStore！</system:String>
     <system:String x:Key="Msg_DriverInstallFailed">驱动安装失败: {0}</system:String>
     <system:String x:Key="Msg_ConfirmUninstallDriver">警告：卸载驱动将自动级联清理当前所有虚拟串口设备，并从系统驱动存储区彻底注销驱动！&#x0a;是否继续？</system:String>
     <system:String x:Key="Msg_UninstallingDriver">正在级联移除虚拟设备并卸载驱动程序包...</system:String>

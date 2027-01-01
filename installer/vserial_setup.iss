@@ -72,7 +72,7 @@ english.TaskInstallService=Install VSerialBridge background service (keeps Split
 english.TaskPathGroup=System Integration:
 english.RunGuiDesc=Launch VSerial Virtual COM Port Manager
 english.AdminRequired=Installing VSerial Virtual COM Port driver requires Administrator privileges.%n%nPlease right-click the setup file and select "Run as administrator".
-english.DriverInstallNotice=VSerial Virtual COM Port Driver Installation Notice (Exit Code: %1).%n%nPlease ensure Test Signing mode is enabled on Windows:%nRun "bcdedit /set testsigning on" in an Administrator terminal and reboot the system.%n%nAfter installation, you can also click [Install / Repair Driver] inside VSerial GUI at any time.
+english.DriverInstallNotice=VSerial Virtual COM Port Driver Installation Notice (Exit Code: %1).%n%nPlease make sure Setup runs as Administrator and security software did not block local certificate import.%n%nAfter installation, you can click [Install / Repair Driver] inside VSerial GUI at any time. (Only on systems with strict enterprise policies blocking self-signed UMDF packages would "bcdedit /set testsigning on" be needed as a fallback.)
 english.BridgeServiceInstallNotice=VSerialBridge background service registration notice (Exit Code: %1).%n%nYou can still use in-process bridging inside VSerial GUI.
 
 ; Simplified Chinese localization
@@ -87,7 +87,7 @@ chinesesimplified.TaskInstallService=安装 VSerialBridge 后台桥接服务 (�
 chinesesimplified.TaskPathGroup=系统环境集成:
 chinesesimplified.RunGuiDesc=启动 VSerial 虚拟串口管理器
 chinesesimplified.AdminRequired=安装 VSerial 虚拟串口驱动需要系统管理员权限。%n%n请右键点击安装程序，选择“以管理员身份运行”。
-chinesesimplified.DriverInstallNotice=VSerial 虚拟串口驱动预安装提示 (退出码: %1)。%n%n请确保当前 Windows 系统已开启测试签名模式 (Test Signing)：%n以管理员身份在终端执行 "bcdedit /set testsigning on" 并重启系统。%n%n安装完成后，您也可以随时打开 VSerial 管理界面点击【安装/修复驱动】。
+chinesesimplified.DriverInstallNotice=VSerial 虚拟串口驱动预安装提示 (退出码: %1)。%n%n请确认安装程序以管理员身份运行，且安全软件未拦截本地证书导入。%n%n安装完成后，您也可以随时打开 VSerial 管理界面点击【安装/修复驱动】重试。（仅在极少数受严格企业/安全策略拦截的机器上才需兜底执行 "bcdedit /set testsigning on"。）
 chinesesimplified.BridgeServiceInstallNotice=VSerialBridge 后台桥接服务注册提示 (退出码: %1)。%n%n您仍可在 VSerial 界面内使用进程内桥接功能。
 
 [Tasks]

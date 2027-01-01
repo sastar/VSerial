@@ -27,7 +27,7 @@
     <system:String x:Key="Btn_DeleteAll">Clear All</system:String>
     <system:String x:Key="Btn_InstallDriver">Install/Repair Driver</system:String>
     <system:String x:Key="Btn_UninstallDriver">Uninstall Driver</system:String>
-    <system:String x:Key="Tip_InstallDriver">Install test signing certificate and pre-inject driver into Windows DriverStore</system:String>
+    <system:String x:Key="Tip_InstallDriver">Import local driver certificate and pre-inject UMDF 2.0 driver into Windows DriverStore</system:String>
     <system:String x:Key="Tip_UninstallDriver">Completely uninstall virtual serial driver and remove all associated device nodes</system:String>
 
     <!-- DataGrid Columns -->
@@ -122,7 +122,7 @@
     <system:String x:Key="Driver_Card_InfPath">INF Package Path</system:String>
     <system:String x:Key="Driver_Card_ActivePairs">Active Port Pairs</system:String>
     <system:String x:Key="Driver_Card_Actions">Driver Lifecycle</system:String>
-    <system:String x:Key="Driver_Card_Tip">Installing or repairing the driver requires administrator privileges. Enable test signing with bcdedit /set testsigning on if needed.</system:String>
+    <system:String x:Key="Driver_Card_Tip">Installing or repairing the driver requires administrator privileges. VSerial automatically imports the local driver certificate and registers the UMDF 2.0 driver in DriverStore — no test signing mode required in standard environments.</system:String>
 
     <system:String x:Key="Monitor_RxQueueLabel">RX Queue</system:String>
     <system:String x:Key="Monitor_PendingTxLabel">Pending TX</system:String>
@@ -217,7 +217,7 @@
     <system:String x:Key="Msg_DeleteAllSuccess">All virtual serial port pairs have been removed.</system:String>
     <system:String x:Key="Msg_DeleteAllFailed">Failed to clear virtual port pairs: {0}</system:String>
     <system:String x:Key="Msg_InstallingDriver">Installing driver certificate and pre-injecting package into DriverStore...</system:String>
-    <system:String x:Key="Msg_DriverInstallSuccess">Virtual serial driver and test root certificate were successfully registered and installed in Windows DriverStore!</system:String>
+    <system:String x:Key="Msg_DriverInstallSuccess">Virtual serial driver and local signing certificate were successfully registered and installed in Windows DriverStore!</system:String>
     <system:String x:Key="Msg_DriverInstallFailed">Driver installation failed: {0}</system:String>
     <system:String x:Key="Msg_ConfirmUninstallDriver">Warning: Uninstalling the driver will cascade-remove all active virtual COM port devices and unregister the driver from DriverStore!&#x0a;Do you wish to continue?</system:String>
     <system:String x:Key="Msg_UninstallingDriver">Cascading removal of virtual devices and driver package...</system:String>
